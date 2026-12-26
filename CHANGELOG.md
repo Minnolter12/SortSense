@@ -1,0 +1,28 @@
+# Changelog
+
+## 1.1.0 (unreleased)
+
+### Added
+- Works completely without AI. Gemma is optional and off by default.
+- Renames junk files from their content, and leaves good names alone.
+- Uses the folders you already have, including ones created while it is running.
+- Reads Word, PowerPoint and Excel files, scanned PDFs, and photos of documents, all offline.
+- Settings are saved, including the sorted folder and whether files move automatically.
+- The review queue survives a restart, and files that arrive while SortSense is closed are handled at the next start.
+- Local REST API for a new frontend (`python -m app.main --serve`).
+- Diagnostic log in `~/.sortsense/sortsense.log`.
+
+### Changed
+- Recognized files are filed automatically. Turn this off in Settings to approve every file yourself.
+- Rules that match on facts are followed without asking. Conflicting rules go to review.
+- Only one copy of SortSense can run at a time.
+
+### Fixed
+- Saving Settings with several watched folders produced an invalid path.
+- PDFs processed at the same time could crash the PDF library.
+- A file that could not be moved, for example because it was open, disappeared from view. It now stays in the Review Queue.
+- Rules added from the command line while the app was open could be lost.
+- Simultaneous moves could collide; a damaged rules or history file could be erased.
+
+## 1.0.0
+- First release.

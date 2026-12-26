@@ -1,13 +1,13 @@
 """
-SortSense FastAPI layer.
+SortSense REST API, for this computer only.
 
-Exposes the complete processing pipeline as a lightweight REST API.
+Start it with ``python -m app.main --serve``; interactive documentation is at /docs.
 
-Endpoints:
     GET  /health   — liveness probe
-    POST /analyze  — upload a document and receive structured analysis
+    POST /analyze  — upload a document and receive structured analysis; moves nothing
+    everything else — see app/service_api.py
 
-The endpoint orchestrates the existing pipeline:
+/analyze orchestrates the existing pipeline:
     uploaded file
     → temporary storage
     → ingestion (NormalizedDocument)
@@ -16,8 +16,7 @@ The endpoint orchestrates the existing pipeline:
     → organization decision (OrganizationDecision)
     → JSON response
 
-No business logic lives here — all processing is delegated to existing
-modules.  No files are moved or deleted by this API.
+No business logic lives here — all processing is delegated to existing modules.
 """
 
 from __future__ import annotations
@@ -28,12 +27,17 @@ import tempfile
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, UploadFile, status
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app import __version__
 from app.analysis_models import DocumentAnalysis
 from app.analyzer import safe_analyze_document
 from app.ingestion import ingest_file
+from app.ocr import IMAGE_EXTENSIONS
 from app.organizer import decide
+from app.pipeline import SUPPORTED_EXTS
+from app.service_api import LocalOnly, router
 from app.validation import validate_analysis
 
 logger = logging.getLogger(__name__)
@@ -42,7 +46,7 @@ logger = logging.getLogger(__name__)
 # Allowed upload extensions and size cap
 # ---------------------------------------------------------------------------
 
-_ALLOWED_EXTENSIONS = {".pdf", ".txt", ".md"}
+_ALLOWED_EXTENSIONS = SUPPORTED_EXTS | {f".{e}" for e in IMAGE_EXTENSIONS}
 _MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # 20 MB
 
 # ---------------------------------------------------------------------------
@@ -52,8 +56,13 @@ _MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # 20 MB
 app = FastAPI(
     title="SortSense",
     description="Privacy-first local file intelligence API.",
-    version="0.1.0",
+    version=__version__,
 )
+app.add_middleware(LocalOnly)
+# A frontend served from another port of this computer (a development server, for example)
+app.add_middleware(CORSMiddleware, allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
+                   allow_methods=["*"], allow_headers=["Content-Type"])
+app.include_router(router)
 
 
 # ---------------------------------------------------------------------------
@@ -128,9 +137,9 @@ def health() -> dict:
 
 
 @app.post("/analyze", summary="Analyze an uploaded document")
-async def analyze(file: UploadFile = File(...)) -> JSONResponse:
+def analyze(file: UploadFile = File(...)) -> JSONResponse:
     """
-    Upload a PDF, TXT, or MD file and receive a structured analysis.
+    Upload a document or a photo of one and receive a structured analysis.
 
     The full pipeline runs synchronously:
     ingestion → analysis → validation → organization decision.
@@ -142,7 +151,7 @@ async def analyze(file: UploadFile = File(...)) -> JSONResponse:
     ext = _check_extension(filename)
 
     # --- read and size-check the upload ---
-    content = await file.read()
+    content = file.file.read(_MAX_UPLOAD_BYTES + 1)
     if len(content) > _MAX_UPLOAD_BYTES:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -155,14 +164,14 @@ async def analyze(file: UploadFile = File(...)) -> JSONResponse:
         )
 
     # --- write to a secure temporary directory ---
-    tmp_dir = tempfile.mkdtemp(prefix="filemind_")
+    tmp_dir = tempfile.mkdtemp(prefix="sortsense_")
     tmp_path = Path(tmp_dir) / Path(filename).name
     try:
         tmp_path.write_bytes(content)
 
         # 1. Ingest
         document = ingest_file(tmp_path)
-        if document.extraction_status not in ("ok", "empty"):
+        if document.extraction_status not in ("ok", "empty") and ext not in IMAGE_EXTENSIONS:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"Document ingestion failed: {document.extraction_status}.",

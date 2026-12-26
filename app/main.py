@@ -4,13 +4,15 @@ SortSense command line.
     python -m app.main                              show the configuration
     python -m app.main --watch                      organize new downloads until Ctrl-C
     python -m app.main --watch --dry-run            only print what would happen
+    python -m app.main --serve                      the same, plus the local REST API for a frontend
     python -m app.main --add-rule "Put invoices in Finance by year"
 """
 
 import argparse
-import logging
+import sys
 
 from app.config import settings
+from app.logs import setup_logging
 
 
 def print_banner() -> None:
@@ -45,7 +47,7 @@ def start_watcher_blocking(dry_run: bool = False) -> None:
             print(f"[{label}] {p.original_name} -> {p.destination_dir or '(choose a folder)'} / {p.proposed_name} "
                   f"(confidence {p.confidence:.2f}) {' '.join(p.warnings)}", flush=True)
 
-    engine = SortSenseEngine(on_result=on_result, auto_organize=False if dry_run else None,
+    engine = SortSenseEngine(on_result=on_result, auto_organize=False if dry_run else None, remember=not dry_run,
                              on_skipped=lambda path, why: print(f"[skip]   {path.name}: {why}", flush=True))
     stop = threading.Event()
     for name in ("SIGINT", "SIGTERM"):  # Ctrl-C, and a service manager's stop
@@ -62,13 +64,32 @@ def start_watcher_blocking(dry_run: bool = False) -> None:
         print("Watcher stopped.")
 
 
+def serve(port: int) -> None:
+    """Organize new downloads and answer a frontend on http://127.0.0.1:<port>."""
+    try:
+        import uvicorn
+        from app.api import app
+    except ImportError as exc:
+        sys.exit(f"The API needs a package that is not installed ({exc.name}). Run: pip install -r requirements.txt")
+    from app.engine import SortSenseEngine
+
+    app.state.engine = engine = SortSenseEngine()
+    engine.start()
+    try:
+        uvicorn.run(app, host="127.0.0.1", port=port, log_config=None)
+    finally:
+        engine.stop()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.main", description="SortSense command line")
     parser.add_argument("--watch", action="store_true", help="organize new downloads until interrupted")
     parser.add_argument("--dry-run", action="store_true", help="with --watch: report only, move nothing")
+    parser.add_argument("--serve", action="store_true", help="organize new downloads and offer the local REST API")
+    parser.add_argument("--port", type=int, default=8765, help="with --serve (default: 8765)")
     parser.add_argument("--add-rule", metavar="TEXT", help="save a plain-language rule")
     args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    setup_logging()
 
     if args.add_rule:
         from app.engine import SortSenseEngine
@@ -76,7 +97,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Saved rule: {rule.rule_name}" if rule else question)
         return 0 if rule else 1
     print_banner()
-    if args.watch:
+    if args.serve or (args.watch and not args.dry_run):
+        from app.instance import acquire
+        if not acquire():
+            print("SortSense is already running. Close it first.")
+            return 1
+    if args.serve:
+        serve(args.port)
+    elif args.watch:
         start_watcher_blocking(dry_run=args.dry_run)
     return 0
 

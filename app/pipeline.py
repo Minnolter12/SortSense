@@ -13,7 +13,9 @@ from typing import TYPE_CHECKING, Callable
 
 from app.analyzer import safe_analyze_document
 from app.heuristics import deterministic_analyze_document
-from app.ingestion import ingest_file
+from app.ingestion import DOCUMENT_EXTENSIONS, ingest_file
+from app.ocr import IMAGE_EXTENSIONS
+from app.config import settings
 from app.proposals import Proposal, RuleOutcome, build_proposal
 
 if TYPE_CHECKING:
@@ -23,7 +25,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SUPPORTED_EXTS = {".pdf", ".txt", ".md"}
+SUPPORTED_EXTS = {f".{e}" for e in DOCUMENT_EXTENSIONS}
+IMAGE_EXTS = {f".{e}" for e in IMAGE_EXTENSIONS}
 # Browser/partial-download markers: never process these.
 PARTIAL_SUFFIXES = (".crdownload", ".part", ".partial", ".tmp", ".download", ".opdownload")
 
@@ -75,12 +78,14 @@ def process_file(
     """
     Analyze one file and return a Proposal (or None if it should be ignored).
 
-    Types SortSense cannot read (images, archives...) are ignored unless one of the
-    user's rules claims them.
+    Types SortSense cannot read (videos, archives...) are ignored unless one of the user's
+    rules claims them. So are pictures, except those clearly recognized as a document:
+    nobody wants every holiday photo in the review queue.
     """
     path = Path(path)
     supported = path.suffix.lower() in SUPPORTED_EXTS
-    if is_partial_download(path) or (not supported and rule_hook is None):
+    is_image = path.suffix.lower() in IMAGE_EXTS
+    if is_partial_download(path) or (not supported and not is_image and rule_hook is None):
         return None
     if wait and not wait_until_stable(path, should_stop=should_stop):
         logger.warning("File disappeared or never became stable, skipping: %s", path)
@@ -93,6 +98,8 @@ def process_file(
     except Exception as exc:  # defensive: never let one file kill the worker
         logger.warning("Analysis failed for %s (%s); using deterministic", path.name, exc)
         analysis = deterministic_analyze_document(document)
+    if is_image and analysis.confidence < settings.confidence_threshold:
+        analysis = analysis.model_copy(update={"new_filename": path.name})  # words in a photo are not its title
     outcome = None
     if rule_hook is not None:
         try:
@@ -101,6 +108,11 @@ def process_file(
             # The user's rule may well apply, so do not file this somewhere else behind their back
             logger.exception("Rule matching failed for %s", path.name)
             outcome = RuleOutcome(warnings=(f"Your rules could not be checked: {exc}",), needs_review=True)
-    if not supported and (outcome is None or (outcome.rule is None and not outcome.needs_review)):
+    claimed = outcome is not None and (outcome.rule is not None or outcome.needs_review)
+    recognized_image = is_image and document.extraction_status == "ok"
+    if not supported and not claimed and not recognized_image:
         return None
-    return build_proposal(document, analysis, base_dir=base_dir, outcome=outcome, folder_index=folder_index)
+    proposal = build_proposal(document, analysis, base_dir=base_dir, outcome=outcome, folder_index=folder_index)
+    if is_image and not claimed and (proposal.needs_review or analysis.confidence < settings.confidence_threshold):
+        return None
+    return proposal

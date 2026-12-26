@@ -598,6 +598,7 @@ class TestNoAIByDefault:
             "p = SortSenseEngine(base_dir=root / 'S', watch_dirs=[root / 'D'], folder_roots=[]).process(f, wait=False)\n"
             "print(p.status, p.executed_path.name)\n")
         env = {**os.environ, "PYTHONPATH": str(REPO), "SORTSENSE_RULES_FILE": str(tmp_path / "r.json"),
-               "SORTSENSE_HISTORY_FILE": str(tmp_path / "h.json"), "SORTSENSE_ENABLE_AI": ""}
+               "SORTSENSE_HISTORY_FILE": str(tmp_path / "h.json"),
+               "SORTSENSE_STATE_FILE": str(tmp_path / "s.json"), "SORTSENSE_ENABLE_AI": ""}
         out = subprocess.run([sys.executable, "-c", code, str(tmp_path)], env=env, capture_output=True, text=True, timeout=60)
         assert out.stdout.split() == ["executed", "Electricity_Bill_May_2026.txt"], out.stderr

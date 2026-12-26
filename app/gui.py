@@ -6,7 +6,6 @@ callbacks are marshalled to the Tk thread with self.after(); no file handling
 happens in this module.
 """
 
-import os
 import threading
 import tkinter as tk
 from datetime import datetime
@@ -235,11 +234,10 @@ class SortSenseApp(ctk.CTk):
         watched_card_inner = ctk.CTkFrame(watched_card, fg_color="transparent")
         watched_card_inner.pack(fill="x", padx=10, pady=2)
 
-        watched_list = list(settings.watched_dirs)
-        folder_name = watched_list[0].name if watched_list else "Downloads"
+        self._watched_name_var = ctk.StringVar(value=self._watched_name())
         ctk.CTkLabel(
             watched_card_inner,
-            text=f"📁  {folder_name}",
+            textvariable=self._watched_name_var,
             font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             text_color=COLOR_TEXT_PRIMARY,
             anchor="w",
@@ -788,7 +786,7 @@ class SortSenseApp(ctk.CTk):
 
         subtitle = ctk.CTkLabel(
             header_frame,
-            text="Configure the watched directory and optional local AI",
+            text="Saved for the next launch",
             font=ctk.CTkFont(family="Segoe UI", size=12),
             text_color=COLOR_TEXT_SECONDARY,
             anchor="w",
@@ -812,7 +810,7 @@ class SortSenseApp(ctk.CTk):
 
         ctk.CTkLabel(
             dir_section,
-            text="Watched Directory",
+            text="Watched Folders (separate several with ;)",
             font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
             text_color=COLOR_TEXT_PRIMARY,
             anchor="w",
@@ -831,7 +829,7 @@ class SortSenseApp(ctk.CTk):
             height=38,
         )
         self.dir_entry.grid(row=0, column=0, sticky="ew", padx=(0, 10))
-        self.dir_entry.insert(0, ", ".join(str(d) for d in settings.watched_dirs))
+        self.dir_entry.insert(0, self._watch_text())
 
         ctk.CTkButton(
             dir_input_row,
@@ -848,17 +846,59 @@ class SortSenseApp(ctk.CTk):
             command=self.browse_watch_directory,
         ).grid(row=0, column=1)
 
-        # Optional AI
-        self.ai_switch = ctk.CTkSwitch(
-            card,
-            text="Use optional local AI (Gemma via Ollama) for documents the offline engine is unsure about",
-            font=ctk.CTkFont(family="Segoe UI", size=12),
+        # Sorted folder
+        out_section = ctk.CTkFrame(card, fg_color="transparent")
+        out_section.pack(fill="x", padx=20, pady=(4, 12))
+        out_section.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            out_section,
+            text="Sorted Folder (used when you have no matching folder of your own)",
+            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
             text_color=COLOR_TEXT_PRIMARY,
-            progress_color=COLOR_ACCENT,
+            anchor="w",
+        ).grid(row=0, column=0, sticky="w", pady=(0, 6))
+        self.sorted_entry = ctk.CTkEntry(
+            out_section,
+            corner_radius=8,
+            fg_color=COLOR_INPUT_BG,
+            border_color=COLOR_CARD_BORDER,
+            text_color=COLOR_TEXT_PRIMARY,
+            height=38,
         )
-        self.ai_switch.pack(anchor="w", padx=20, pady=(8, 0))
-        if settings.enable_ai:
-            self.ai_switch.select()
+        self.sorted_entry.grid(row=1, column=0, sticky="ew", padx=(0, 10))
+        self.sorted_entry.insert(0, str(settings.sorted_base_dir))
+        ctk.CTkButton(
+            out_section,
+            text="Browse",
+            width=84,
+            height=38,
+            corner_radius=8,
+            fg_color=COLOR_BUTTON_SECONDARY,
+            hover_color=COLOR_BUTTON_SECONDARY_HOVER,
+            text_color=COLOR_TEXT_PRIMARY,
+            border_width=1,
+            border_color="#263345",
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            command=self.browse_sorted_directory,
+        ).grid(row=1, column=1)
+
+        # Behaviour
+        def add_switch(text: str, on: bool) -> ctk.CTkSwitch:
+            switch = ctk.CTkSwitch(card, text=text, font=ctk.CTkFont(family="Segoe UI", size=12),
+                                   text_color=COLOR_TEXT_PRIMARY, progress_color=COLOR_ACCENT)
+            switch.pack(anchor="w", padx=20, pady=(8, 0))
+            if on:
+                switch.select()
+            return switch
+
+        self.auto_switch = add_switch("Move recognized files automatically (off: everything waits for review)",
+                                      settings.auto_organize)
+        self.ocr_switch = add_switch("Read scanned PDFs and photos of documents", settings.ocr)
+
+        # Optional AI
+        self.ai_switch = add_switch(
+            "Use optional local AI (Gemma via Ollama) for documents the offline engine is unsure about",
+            settings.enable_ai)
 
         # Gemma Model
         model_section = ctk.CTkFrame(card, fg_color="transparent")
@@ -922,6 +962,10 @@ class SortSenseApp(ctk.CTk):
             command=self.save_settings,
         )
         save_btn.pack(side="right")
+        self._settings_status = ctk.CTkLabel(btn_row, text="", anchor="w", justify="left", wraplength=560,
+                                             font=ctk.CTkFont(family="Segoe UI", size=12),
+                                             text_color=COLOR_TEXT_SECONDARY)
+        self._settings_status.pack(side="left", fill="x", expand=True)
 
         return frame
 
@@ -1343,7 +1387,7 @@ class SortSenseApp(ctk.CTk):
             # Let user select files
             chosen = filedialog.askopenfilenames(
                 title="Select Files to Organize",
-                filetypes=[("Documents", "*.pdf *.txt *.md"), ("All Files", "*.*")],
+                filetypes=[("Documents", " ".join(f"*{e}" for e in sorted(_SUPPORTED_EXTS))), ("All Files", "*.*")],
             )
             if chosen:
                 files_to_plan = [Path(p) for p in chosen]
@@ -1694,31 +1738,77 @@ class SortSenseApp(ctk.CTk):
         """Open native folder picker to choose a watched directory."""
         directory = filedialog.askdirectory(title="Select Watched Directory")
         if directory:
-            self.dir_entry.delete(0, "end")
-            self.dir_entry.insert(0, directory)
+            self._set_entry(self.dir_entry, directory)
+
+    def browse_sorted_directory(self):
+        directory = filedialog.askdirectory(title="Select Sorted Folder")
+        if directory:
+            self._set_entry(self.sorted_entry, directory)
+
+    @staticmethod
+    def _set_entry(entry, text: str):
+        entry.delete(0, "end")
+        entry.insert(0, text)
+
+    @staticmethod
+    def _watched_name() -> str:
+        names = sorted(d.name for d in settings.watched_dirs)
+        return f"📁  {names[0] if names else 'Downloads'}" + (f" +{len(names) - 1}" if len(names) > 1 else "")
+
+    @staticmethod
+    def _watch_text() -> str:
+        return "; ".join(sorted(str(d) for d in settings.watched_dirs))
 
     def save_settings(self):
-        """Apply settings to this session (permanent values come from SORTSENSE_* variables)."""
-        settings.enable_ai = bool(self.ai_switch.get())
-        settings.gemma_model = self.model_entry.get()
-        settings.ollama_host = self.host_entry.get()
+        """Validate, remember for the next launch, and apply to the running engine."""
+        changes = {
+            "enable_ai": bool(self.ai_switch.get()),
+            "auto_organize": bool(self.auto_switch.get()),
+            "ocr": bool(self.ocr_switch.get()),
+            "gemma_model": self.model_entry.get(),
+            "ollama_host": self.host_entry.get(),
+            "sorted_base_dir": self.sorted_entry.get(),
+        }
+        folders = [d.strip() for d in self.dir_entry.get().split(";") if d.strip()]
+        if not folders:
+            changes["watch_dirs"] = None  # back to detecting the browsers' folders
+        elif self.dir_entry.get().strip() != self._watch_text():
+            changes["watch_dirs"] = folders  # untouched text keeps automatic detection
+        # Only what differs, so an untouched value is not frozen into the settings file
+        changes = {k: v for k, v in changes.items() if k == "watch_dirs" or v != self._as_shown(k)}
+        old_sorted = str(settings.sorted_base_dir)
+        try:
+            settings.save(**changes)
+        except (ValueError, OSError) as exc:
+            errors = getattr(exc, "errors", None)
+            reason = "; ".join(e["msg"] for e in errors()) if callable(errors) else str(exc)
+            self._settings_status.configure(text=f"Not saved: {reason}", text_color="#f87171")
+            return
+        if self._manual_dest_var.get() == old_sorted:
+            self._manual_dest_var.set(str(settings.sorted_base_dir))
+        self._set_entry(self.dir_entry, self._watch_text())
+        self._watched_name_var.set(self._watched_name())
 
-        watch_dir = self.dir_entry.get().strip()
-        if watch_dir:
-            os.environ["SORTSENSE_WATCHED_DIR"] = watch_dir
-            os.environ["FILEMIND_WATCHED_DIR"] = watch_dir
+        overridden = sorted({v for k in changes if (v := settings.env_override(k))})
+        note = f" At the next launch {', '.join(overridden)} will take precedence." if overridden else ""
+        self._settings_status.configure(text=f"Settings saved.{note}", text_color=COLOR_ACCENT_LIGHT)
+        self._log_raw(f"[Settings] Saved: {', '.join(changes) or 'nothing changed'}\n")
+        # Off the Tk thread: waiting for the old watcher must never freeze the window
+        threading.Thread(target=self._apply_settings_worker, daemon=True).start()
 
-            # Restart off the Tk thread so waiting for the old watcher never blocks the window
-            def _restart():
-                self.engine.stop()
-                self.after(0, self.start_background_watcher)
+    @staticmethod
+    def _as_shown(name: str):
+        value = getattr(settings, name)
+        return str(value) if isinstance(value, Path) else value
 
-            threading.Thread(target=_restart, daemon=True).start()
-
-        self._log_raw(
-            f"[Settings] Saved — optional AI {'on' if settings.enable_ai else 'off'}\n"
-            f"[Settings] Watch dir updated: {watch_dir or '(auto-detected)'}\n"
-        )
+    def _apply_settings_worker(self):
+        try:
+            self.engine.apply_settings()
+            message = f"[Settings] Watching: {self._watch_text()}\n"
+        except Exception as exc:
+            message = f"[Settings] Could not restart watching: {exc}\n"
+        if not self._is_shutting_down:
+            self.after(0, self._log_raw, message)
 
     # -------------------------------------------------------------------
     # Navigation
@@ -1844,7 +1934,7 @@ class SortSenseApp(ctk.CTk):
     def _update_counters(self):
         """Dashboard counters reflect real state: pending = awaiting approval/execution, processed = executed."""
         counts = self.proposals.counts()
-        self._pending_count = counts[PENDING] + counts[APPROVED]
+        self._pending_count = counts[PENDING] + counts[APPROVED] + counts[FAILED]
         self._pending_var.set(str(self._pending_count))
         self._processed_var.set(str(self._processed_count))
 
@@ -1883,7 +1973,7 @@ class SortSenseApp(ctk.CTk):
     # -- Review Queue = approval screen ------------------------------------
 
     def _open_proposals(self):
-        return [p for p in self.proposals.items() if p.status in (PENDING, APPROVED)]
+        return [p for p in self.proposals.items() if p.status in (PENDING, APPROVED, FAILED)]
 
     def _refresh_review_queue(self):
         for widget in self._review_scroll.winfo_children():
@@ -1974,6 +2064,7 @@ class SortSenseApp(ctk.CTk):
             self.proposals.reject(pid)
         except (KeyError, ValueError) as exc:
             self._log_raw(f"[Review] {exc}\n")
+        self.engine.save_queue()
         self._update_counters()
         self._refresh_review_queue()
 
@@ -1991,6 +2082,7 @@ class SortSenseApp(ctk.CTk):
     def _execute_approved_proposals(self):
         def worker():
             ok, bad, errs = self.proposals.execute_approved()
+            self.engine.save_queue()
             self.after(0, self._on_proposals_executed, ok, bad, errs)
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2018,6 +2110,21 @@ class SortSenseApp(ctk.CTk):
         self._log_raw(f"ERROR: {msg}\n")
 
 
+def run() -> None:
+    """Open the app, unless it is already open."""
+    from app.instance import acquire
+    from app.logs import setup_logging
+
+    setup_logging()
+    if not acquire():
+        from tkinter import Tk, messagebox
+        root = Tk()
+        root.withdraw()
+        messagebox.showinfo("SortSense", "SortSense is already running.")
+        root.destroy()
+        return
+    SortSenseApp().mainloop()
+
+
 if __name__ == "__main__":
-    app = SortSenseApp()
-    app.mainloop()
+    run()

@@ -13,3 +13,4 @@ dist/
 .pytest_cache/
 pytest_*.txt
 *.exe
+*.log

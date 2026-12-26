@@ -26,7 +26,7 @@ from app.validation import ValidationResult
 
 @pytest.fixture()
 def client() -> TestClient:
-    return TestClient(app, raise_server_exceptions=False)
+    return TestClient(app, base_url="http://localhost", raise_server_exceptions=False)
 
 
 # ---------------------------------------------------------------------------
@@ -221,14 +221,14 @@ class TestUnsupportedFile:
     def test_415_detail_mentions_extension(self, client: TestClient):
         body = client.post(
             "/analyze",
-            files=[("file", ("file.docx", b"data", "application/msword"))],
+            files=[("file", ("file.rar", b"data", "application/vnd.rar"))],
         ).json()
-        assert "docx" in body["detail"].lower() or "unsupported" in body["detail"].lower()
+        assert "rar" in body["detail"].lower() or "unsupported" in body["detail"].lower()
 
     def test_no_internal_path_in_415_response(self, client: TestClient):
         body = client.post(
             "/analyze",
-            files=[("file", ("bad.docx", b"data", "application/msword"))],
+            files=[("file", ("bad.rar", b"data", "application/vnd.rar"))],
         ).json()
         # Must not leak filesystem paths in error details
         assert "C:\\" not in body.get("detail", "")
@@ -341,12 +341,12 @@ class TestTempFileCleanup:
     @patch("app.api.validate_analysis", return_value=_VALID_VALIDATION)
     @patch("app.api.safe_analyze_document", return_value=_VALID_ANALYSIS)
     def test_temp_dir_cleaned_on_success(self, mock_analyze, mock_validate, client: TestClient):
-        """Verify that no filemind_ temp directories linger after a successful request."""
+        """Verify that no sortsense_ temp directories linger after a successful request."""
         import tempfile
         tmp_root = Path(tempfile.gettempdir())
-        before = set(tmp_root.glob("filemind_*"))
+        before = set(tmp_root.glob("sortsense_*"))
         client.post("/analyze", files=[_txt_upload()])
-        after = set(tmp_root.glob("filemind_*"))
+        after = set(tmp_root.glob("sortsense_*"))
         assert (after - before) == set(), f"Leaked temp dirs: {after - before}"
 
     @patch("app.api.safe_analyze_document", side_effect=RuntimeError("boom"))
@@ -354,7 +354,7 @@ class TestTempFileCleanup:
         """Verify cleanup even when the pipeline raises."""
         import tempfile
         tmp_root = Path(tempfile.gettempdir())
-        before = set(tmp_root.glob("filemind_*"))
+        before = set(tmp_root.glob("sortsense_*"))
         client.post("/analyze", files=[_txt_upload()])
-        after = set(tmp_root.glob("filemind_*"))
+        after = set(tmp_root.glob("sortsense_*"))
         assert (after - before) == set()

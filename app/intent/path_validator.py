@@ -29,20 +29,6 @@ _WINDOWS_RESERVED_NAMES = {
 }
 
 
-def set_aside_corrupt(path: Path) -> None:
-    """Keep an unreadable rules/history file as '<name>.corrupt' so the next save cannot erase it."""
-    try:
-        backup = path.with_name(path.name + ".corrupt")
-        counter = 1
-        while backup.exists():
-            backup = path.with_name(f"{path.name}.corrupt{counter}")
-            counter += 1
-        path.replace(backup)
-        logger.error("Unreadable file kept as %s", backup)
-    except OSError as exc:
-        logger.error("Could not set aside %s: %s", path, exc)
-
-
 @dataclass(frozen=True)
 class PathValidationResult:
     """Outcome of validating a path or subpath."""

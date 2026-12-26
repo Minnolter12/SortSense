@@ -17,7 +17,7 @@ from pydantic import TypeAdapter
 
 from app.config import settings
 from app.intent.models import OrganizationRule
-from app.intent.path_validator import set_aside_corrupt
+from app.storage import set_aside_corrupt
 
 logger = logging.getLogger(__name__)
 
@@ -33,11 +33,26 @@ class RuleManager:
         self.storage_path = Path(storage_path or settings.rules_file).resolve()
         self._lock = threading.RLock()
         self._rules: dict[str, OrganizationRule] = {}
+        self._loaded_version: tuple[int, int] | None = None
         self.load_rules()
+
+    def _file_version(self) -> tuple[int, int] | None:
+        try:
+            stat = self.storage_path.stat()
+            return stat.st_mtime_ns, stat.st_size
+        except OSError:
+            return None
+
+    def _refresh(self) -> None:
+        """Pick up rules saved by another process, such as `--add-rule` while the app is open."""
+        version = self._file_version()
+        if version is not None and version != self._loaded_version:
+            self.load_rules()
 
     def load_rules(self) -> list[OrganizationRule]:
         """Load rules from disk into memory."""
         with self._lock:
+            self._loaded_version = self._file_version()
             if not self.storage_path.exists():
                 self._rules = {}
                 return []
@@ -66,11 +81,13 @@ class RuleManager:
             temp_path = self.storage_path.with_suffix(".tmp")
             temp_path.write_bytes(data)
             temp_path.replace(self.storage_path)
+            self._loaded_version = self._file_version()
             logger.info("Saved %d rules to %s", len(self._rules), self.storage_path)
 
     def get_all_rules(self, include_disabled: bool = True) -> list[OrganizationRule]:
         """Return all rules, sorted by priority (descending)."""
         with self._lock:
+            self._refresh()
             rules = list(self._rules.values())
             if not include_disabled:
                 rules = [r for r in rules if r.enabled]
@@ -79,11 +96,13 @@ class RuleManager:
     def get_rule(self, rule_id: str) -> OrganizationRule | None:
         """Get a single rule by ID."""
         with self._lock:
+            self._refresh()
             return self._rules.get(rule_id)
 
     def add_rule(self, rule: OrganizationRule) -> OrganizationRule:
         """Add a new rule and persist to disk."""
         with self._lock:
+            self._refresh()
             self._rules[rule.id] = rule
             self.save_rules()
             return rule
@@ -91,6 +110,7 @@ class RuleManager:
     def update_rule(self, rule_id: str, **updates) -> OrganizationRule | None:
         """Update fields of an existing rule."""
         with self._lock:
+            self._refresh()
             existing = self._rules.get(rule_id)
             if not existing:
                 return None
@@ -105,6 +125,7 @@ class RuleManager:
     def set_rule_enabled(self, rule_id: str, enabled: bool) -> bool:
         """Enable or disable a rule."""
         with self._lock:
+            self._refresh()
             rule = self._rules.get(rule_id)
             if not rule:
                 return False
@@ -115,6 +136,7 @@ class RuleManager:
     def delete_rule(self, rule_id: str) -> bool:
         """Delete a rule by ID."""
         with self._lock:
+            self._refresh()
             if rule_id in self._rules:
                 del self._rules[rule_id]
                 self.save_rules()

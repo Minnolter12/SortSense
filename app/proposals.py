@@ -272,7 +272,7 @@ class ProposalManager:
                 record = self._executor.execute_move(
                     p.source_path, Path(p.destination_dir), p.proposed_name, rule=p.rule,
                     mode_name="rule" if p.rule else p.engine)
-                p.status, p.operation_id = EXECUTED, record.operation_id
+                p.status, p.operation_id, p.error = EXECUTED, record.operation_id, None
                 p.executed_path = Path(record.destination_path)
                 ok += 1
             except Exception as exc:  # partial failure: keep going, report it

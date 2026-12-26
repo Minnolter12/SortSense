@@ -2,7 +2,7 @@
 ; Professional Windows Desktop Installer with Per-User Installation and Data Safety
 
 #define MyAppName "SortSense"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "SortSense Team"
 #define MyAppURL "https://github.com/Minnolter12/SortSense"
 #define MyAppExeName "SortSense.exe"
@@ -20,7 +20,7 @@ DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 LicenseFile=..\LICENSE
 OutputDir=..\dist
-OutputBaseFilename=SortSense-Setup-v1.0.0
+OutputBaseFilename=SortSense-Setup-v{#MyAppVersion}
 SetupIconFile=..\assets\icon.ico
 Compression=lzma2/max
 SolidCompression=yes

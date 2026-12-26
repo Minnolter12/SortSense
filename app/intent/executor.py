@@ -27,7 +27,8 @@ from app.intent.models import (
     OrganizationPlanItem,
     PlanItemStatus,
 )
-from app.intent.path_validator import PathValidator, set_aside_corrupt
+from app.intent.path_validator import PathValidator
+from app.storage import set_aside_corrupt
 from app.naming import clean_filename
 
 logger = logging.getLogger(__name__)

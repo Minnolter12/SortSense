@@ -1,5 +1,5 @@
 """
-FileMind normalized document model.
+SortSense normalized document model.
 
 A clean, immutable record produced by the ingestion layer.
 Has no dependency on the watcher, AI, or database layers.

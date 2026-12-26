@@ -55,6 +55,7 @@ Every move is logged and can be undone with one click. All processing stays on t
 - **Semantic understanding** — classifies by *content*, not just extension.
 - **Intent-Driven Natural Language Engine** — express complex organization rules in plain English (e.g., *"Move all examination question papers from this academic year into Examination Papers"*).
 - **Three Organization Modes** — Mode A (AI-Directed), Mode B (Manual Destination), and Mode C (Hybrid - Default).
+- **Reads what you download** — PDF, Word, PowerPoint, Excel, text and Markdown, plus scanned PDFs and photos of documents (English, recognized on your computer).
 - **100% offline & private** — works with no AI installed; zero telemetry, zero cloud uploads.
 - **Live folder discovery** — create a folder such as `Electricity Bills` and matching files start going there, with no restart.
 - **Pre-Execution Organization Preview** — full inspection of routing plans, confidence scores, detected academic years, and warnings with per-file approve/reject/edit controls before any files move.
@@ -147,10 +148,11 @@ flowchart LR
 | ----- | ------ | -------------- |
 | Engine | `app/engine.py` | UI-independent service: watch, process, rules, undo. The GUI and command line are thin layers over it |
 | Watcher | `app/watcher.py` + `app/browser_paths.py` | Detects Chrome, Firefox & OS-default download paths; fires `FileEvent` on new files |
-| Ingestion | `app/ingestion.py` | Extracts text from `.pdf`, `.txt`, `.md` using `pypdf` |
+| Ingestion | `app/ingestion.py` | Extracts text from PDF, `.txt`, `.md`; `app/office.py` reads Word, PowerPoint and Excel, `app/ocr.py` scans and photos |
 | Offline analysis | `app/heuristics.py`, `app/doctypes.py`, `app/extraction.py`, `app/topics.py` | Recognizes type, date, organization, subject and title |
 | Naming | `app/naming.py` | Detects junk filenames and builds clean, safe ones |
 | Folder discovery | `app/folder_index.py` | Finds the user's folders, including new ones, and matches documents to them |
+| Local REST API | `app/api.py`, `app/service_api.py` | Everything a new frontend needs: status, settings, rules, review, history, undo |
 | Optional AI | `app/analyzer.py` | Asks local Gemma only when enabled, ready, and the offline result is unsure |
 | Validation | `app/validation.py` | Blocks path-traversal, wrong extensions, null bytes; returns `ValidationResult` |
 | Instruction Parser | `app/intent/instruction_parser.py` | Converts natural-language instructions into validated Pydantic rules |
@@ -324,7 +326,7 @@ The team built SortSense end-to-end during the Hack Day, starting from zero. Maj
 
 **Live Application:** N/A — SortSense is a local desktop application; it runs entirely on the user's machine and requires no hosted URL.
 
-Clone the repository and follow the Setup instructions below. The application launches a native desktop window and immediately begins monitoring your Downloads folder. Drop any `.pdf`, `.txt`, or `.md` file into your Downloads directory to see it classified, renamed, and moved in real time.
+Clone the repository and follow the Setup instructions below. The application launches a native desktop window and immediately begins monitoring your Downloads folder. Drop any document into your Downloads directory to see it classified, renamed, and moved in real time.
 
 ## Demo Video
 [View the Project video link ](https://drive.google.com/drive/folders/1ml5yyOWsXLudp3xN56YhwqRokNHoMXOi?usp=drive_link)
@@ -341,10 +343,12 @@ The demo covers: launching the app, dropping a test PDF into the watched directo
 
 - **[`watchdog`](https://github.com/gorakhargosh/watchdog) (Apache 2.0):** Filesystem event monitoring — used to watch all detected download directories simultaneously without polling.
 - **[`pypdf`](https://github.com/py-pdf/pypdf) (BSD):** PDF text extraction — used in the ingestion layer.
+- **[PyMuPDF](https://github.com/pymupdf/PyMuPDF) (AGPL-3.0 or commercial):** PDF text extraction and text recognition.
+- **[Tesseract `tessdata_fast`](https://github.com/tesseract-ocr/tessdata_fast) (Apache 2.0):** English text recognition data, in `assets/tessdata`.
 - **[`customtkinter`](https://github.com/TomSchimansky/CustomTkinter) (MIT):** Modern Tkinter widgets — used to build the desktop dashboard.
 - **[`pydantic`](https://github.com/pydantic/pydantic) (MIT):** Data validation — used for all structured data models across the pipeline.
 - **[`ollama-python`](https://github.com/ollama/ollama-python) (MIT):** Optional Python client for the local Ollama daemon (`requirements-ai.txt`).
-- **[`pytest`](https://github.com/pytest-dev/pytest) (MIT):** Test framework — 400 automated tests covering pipeline, intent rules, path safety, offline fallback, and rollback.
+- **[`pytest`](https://github.com/pytest-dev/pytest) (MIT):** Test framework — 437 automated tests covering pipeline, intent rules, path safety, offline fallback, and rollback.
 
 ## Setup and Usage
 
@@ -384,6 +388,8 @@ All settings have sensible defaults and can be configured via environment variab
 | Optional AI | `SORTSENSE_ENABLE_AI` | — | `false` |
 | File certain matches automatically | `SORTSENSE_AUTO_ORGANIZE` | — | `true` |
 | Folders searched for existing destinations | `SORTSENSE_FOLDER_ROOTS` | — | sorted folder, Documents, Desktop |
+| Read scans and photos | `SORTSENSE_OCR` | — | `true` |
+| Settings file | `SORTSENSE_SETTINGS_FILE` | — | `~/.sortsense/settings.json` |
 | Ollama Host | `SORTSENSE_OLLAMA_HOST` | `FILEMIND_OLLAMA_HOST` | `http://localhost:11434` |
 | Gemma Model | `SORTSENSE_GEMMA_MODEL` | `FILEMIND_GEMMA_MODEL` | `gemma4:e4b` |
 | Confidence Threshold | `SORTSENSE_CONFIDENCE_THRESHOLD` | `FILEMIND_CONFIDENCE_THRESHOLD` | `0.85` |
@@ -393,7 +399,8 @@ All settings have sensible defaults and can be configured via environment variab
 Precedence order:
 1. `SORTSENSE_*` environment variable (highest priority)
 2. `FILEMIND_*` legacy environment variable
-3. Built-in default value
+3. What you saved on the **Settings** page or through the API
+4. Built-in default value
 
 Example configuration:
 
@@ -421,22 +428,27 @@ python -m app.gui
 ```bash
 python -m app.main --add-rule "Put all electricity bills in Utilities/Power by year"
 python -m app.main --watch            # add --dry-run to only print what would happen
+python -m app.main --serve            # the same, plus the REST API on http://127.0.0.1:8765
 ```
+
+#### Building a frontend
+`--serve` exposes the whole product over HTTP; interactive documentation is at `http://127.0.0.1:8765/docs`. It accepts requests from this computer only and refuses other websites, so a browser-based UI must also run on `localhost`.
 
 ### Usage
 
 1. The desktop window opens and immediately starts watching your Downloads folder (and any browser-specific download paths it detects).
-2. Drop a `.pdf`, `.txt`, or `.md` file into your Downloads directory.
+2. Drop a document (PDF, Word, PowerPoint, Excel, text, or a photo of one) into your Downloads directory.
 3. Watch the **Activity Log** update with the detection event.
 4. Within seconds the file is renamed and moved into `~/Documents/Sorted/<category>/`.
 5. The **Dashboard** counters increment automatically.
 6. Low-confidence files appear in the **Review Queue** — click **Review** to pick a destination folder manually.
 7. Switch to the **✨ Intent & Rules** tab at any time to provide natural language instructions, configure custom rules, and preview batch organizations.
-8. Use **Settings → Browse** to change the watched directory or output directory at any time.
+8. Use **Settings** to change the watched folders, the sorted folder, and what happens automatically. Choices are kept for the next launch.
+9. The review queue is also kept, and files that arrive while SortSense is closed are handled when it next starts. Files that were already there before you first ran SortSense are only touched when you ask.
 
 ### Running the Test Suite
 
-The SortSense automated test suite contains **400 unit, integration, and security tests**. They run offline and need neither Ollama nor its Python package. The GUI tests need `tkinter` and, on Linux, a display (`xvfb-run pytest`).
+The SortSense automated test suite contains **437 unit, integration, and security tests**. They run offline and need neither Ollama nor its Python package. The GUI tests need `tkinter` and, on Linux, a display (`xvfb-run pytest`).
 
 ```bash
 # Run the entire test suite
@@ -451,6 +463,7 @@ pytest -v
 
 #### Test Suite Breakdown
 
+- **Formats and service (`tests/test_formats_and_service.py`):** Office files, scans and photos, damaged and hostile files, saved settings, memory between launches, and the REST API.
 - **Core product, end to end (`tests/test_core_engine.py`):** Content-based naming, live folder discovery, plain-language rules, real filesystem watching, review, undo, move safety, and AI staying off by default.
 - **Offline & Zero-Ollama Usability (`tests/test_offline_mode.py`):** Missing Ollama package, unreachable daemon failover, evidence-based confidence scoring, ambiguous file review isolation, Mode B manual independence, fast health-check cooldown, and end-to-end plan/execute/undo rollback.
 - **Natural Language Parsing & Rules (`tests/test_instruction_parser.py`, `tests/test_rule_manager.py`, `tests/test_rule_matcher.py`):** Structured rule extraction, invalid model outputs, ambiguous input clarification, atomic JSON persistence, and multi-factor rule matching.
@@ -461,6 +474,8 @@ pytest -v
 - **Baseline Pipeline (`tests/test_ingestion.py`, `tests/test_analysis.py`, `tests/test_validation.py`, `tests/test_organizer.py`, `tests/test_watcher.py`):** Original 177 baseline tests covering watchers, text extractors, validation layers, and router logic.
 
 ## Windows Desktop Distribution (v1.0.0)
+
+> The published v1.0.0 files predate version 1.1.0 described in this README. Build the current version with `python -m PyInstaller sortsense.spec`, then compile `installer/sortsense.iss` with Inno Setup.
 
 SortSense is packaged as a native 64-bit Windows desktop application, available as both a standard setup installer and a standalone portable archive.
 
@@ -498,7 +513,7 @@ Everything in SortSense works without Ollama, and AI is off by default. To add a
    ```
    *(To use standard models like `gemma2:2b`, set the environment variable `SORTSENSE_GEMMA_MODEL=gemma2:2b`)*
 3. Running from source? Install the client: `pip install -r requirements-ai.txt`.
-4. Set `SORTSENSE_ENABLE_AI=true` before launching, or use the AI switch in **Settings** (which lasts until the app is closed).
+4. Set `SORTSENSE_ENABLE_AI=true` before launching, or use the AI switch in **Settings**.
 
 If Ollama is later stopped or removed, SortSense carries on with the offline engine.
 

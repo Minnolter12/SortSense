@@ -1,8 +1,9 @@
 """
-FileMind document ingestion.
+SortSense document ingestion.
 
 Converts a file on disk into a NormalizedDocument.
-Supports PDF (via PyMuPDF), plain text, and Markdown.
+Supports PDF, Word, PowerPoint, Excel, plain text and Markdown, and reads scanned
+PDFs and photos of documents with offline text recognition.
 
 All errors are represented in the returned NormalizedDocument rather than
 propagated as exceptions, except for programming errors (wrong argument types).
@@ -13,9 +14,12 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from pathlib import Path
 
 from app.document import NormalizedDocument
+from app.ocr import IMAGE_EXTENSIONS, load_image, ocr_image, ocr_pdf
+from app.office import OFFICE_EXTENSIONS, OfficeError, read_office
 
 logger = logging.getLogger(__name__)
 
@@ -27,9 +31,19 @@ _CONTENT_TYPES: dict[str, str] = {
     "pdf": "application/pdf",
     "txt": "text/plain",
     "md":  "text/markdown",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
+    "bmp": "image/bmp", "tif": "image/tiff", "tiff": "image/tiff",
 }
 
 _TEXT_EXTENSIONS = {"txt", "md"}
+# Files whose content is read. Photos are separate: most of them are not documents.
+DOCUMENT_EXTENSIONS = frozenset({"pdf"} | _TEXT_EXTENSIONS | OFFICE_EXTENSIONS)
+
+# PyMuPDF must not be used by two threads at once, and files are processed in parallel.
+_mupdf_lock = threading.Lock()
 
 
 # ---------------------------------------------------------------------------
@@ -70,14 +84,13 @@ def _extract_pdf_pymupdf(path: Path) -> tuple[str, int, bool, str | None]:
     """Return (text, page_count, encrypted, metadata_title). Raises on unreadable files."""
     import pymupdf
 
-    doc = pymupdf.open(str(path))
-    try:
+    with _mupdf_lock, pymupdf.open(str(path)) as doc:
         if getattr(doc, "needs_pass", False):
             return "", 0, True, None
-        pages = [page.get_text() for page in doc]
-        return "\n".join(pages), len(doc), False, _clean_metadata_title((doc.metadata or {}).get("title"))
-    finally:
-        doc.close()
+        text = "\n".join(page.get_text() for page in doc)
+        if not text.strip():
+            text = ocr_pdf(doc)
+        return text, len(doc), False, _clean_metadata_title((doc.metadata or {}).get("title"))
 
 
 def _extract_pdf_pypdf(path: Path) -> tuple[str, int, bool, str | None]:
@@ -123,7 +136,7 @@ def _ingest_pdf(path: Path) -> NormalizedDocument:
         if encrypted:
             logger.warning("Encrypted PDF cannot be read: %s", path)
             return _make_doc(path, text="", page_count=None, status="error")
-        status = "ok" if text.strip() else "empty"  # image-only PDFs end up here (no OCR)
+        status = "ok" if text.strip() else "empty"  # e.g. a scan without recognizable text
         return _make_doc(path, text=text, page_count=page_count, status=status, title=title)
     return _make_doc(path, text="", page_count=None, status="error")
 
@@ -158,6 +171,26 @@ def _ingest_text(path: Path) -> NormalizedDocument:
     return _make_doc(path, text=text, page_count=None, status=status)
 
 
+def _ingest_office(path: Path) -> NormalizedDocument:
+    try:
+        text, count, title = read_office(path)
+    except (OfficeError, OSError) as exc:
+        logger.warning("Could not read %s: %s", path, exc)
+        return _make_doc(path, text="", page_count=None, status="error")
+    return _make_doc(path, text=text, page_count=count, status="ok" if text.strip() else "empty",
+                     title=_clean_metadata_title(title))
+
+
+def _ingest_image(path: Path) -> NormalizedDocument:
+    """A photo or scan of a document. An ordinary picture has no text and stays 'unsupported'."""
+    png = load_image(path)
+    text = ""
+    if png is not None:
+        with _mupdf_lock:
+            text = ocr_image(png)
+    return _make_doc(path, text=text, page_count=None, status="ok" if text else "unsupported")
+
+
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -188,6 +221,12 @@ def ingest_file(path: str | Path) -> NormalizedDocument:
 
     if ext in _TEXT_EXTENSIONS:
         return _ingest_text(path)
+
+    if ext in OFFICE_EXTENSIONS:
+        return _ingest_office(path)
+
+    if ext in IMAGE_EXTENSIONS:
+        return _ingest_image(path)
 
     logger.info("Unsupported extension '%s' for file: %s", ext, path)
     return _make_doc(path, text="", page_count=None, status="unsupported")
