@@ -13,6 +13,8 @@
 - Diagnostic log in `~/.sortsense/sortsense.log`.
 
 ### Changed
+- New look for the whole app, light by default, with a matching dark mode.
+- History shows local time and groups moves by day.
 - Recognized files are filed automatically. Turn this off in Settings to approve every file yourself.
 - Rules that match on facts are followed without asking. Conflicting rules go to review.
 - Only one copy of SortSense can run at a time.

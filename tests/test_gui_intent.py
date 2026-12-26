@@ -126,7 +126,33 @@ class TestReviewFeedback:
 
 
 def test_every_palette_colour_has_light_and_dark():
-    import app.gui as gui
+    from app import ui_kit
 
-    palette = {k: v for k, v in vars(gui).items() if k.startswith("COLOR_")}
+    palette = {k: v for k, v in vars(ui_kit).items() if k.startswith("COLOR_")}
     assert palette and all(isinstance(v, tuple) and len(v) == 2 for v in palette.values())
+
+
+def test_every_icon_draws_something():
+    from app import ui_kit
+
+    for name in ui_kit._ICONS:
+        assert ui_kit._draw(name, "#000000", 16).getbbox(), name
+
+
+@pytest.mark.parametrize("evidence, shown", [
+    (["Looks like Agreement: party"], "Looks like an agreement"),
+    (["Looks like Lecture Notes: notes"], "Looks like lecture notes"),
+    (["Matched saved rule 'Bills'"], "Matched saved rule 'Bills'"),
+    ([], ""),
+])
+def test_evidence_is_readable(evidence, shown):
+    from app.gui import _looks_like
+
+    assert _looks_like(evidence) == shown
+
+
+def test_history_time_is_local_and_survives_bad_data():
+    from app.gui import _local_time
+
+    assert _local_time("2026-12-26T11:09:28+00:00").tzinfo is not None
+    assert _local_time("not a date") is None

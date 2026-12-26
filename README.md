@@ -278,7 +278,7 @@ Follow this step-by-step workflow to test the intent-driven file organization:
 2. **Open SortSense Dashboard:**
    Launch the app (`python -m app.gui`).
 3. **Select Mode & Enter Instruction:**
-   Navigate to the **✨ Intent & Rules** tab:
+   Navigate to the **Intent & Rules** tab:
    - Select **Hybrid** mode (or AI-Directed / Manual).
    - Enter your natural-language instruction:
      ```text
@@ -289,12 +289,12 @@ Follow this step-by-step workflow to test the intent-driven file organization:
 5. **Generate Plan Preview:**
    Click **🔍 Generate Plan Preview**. SortSense ingests the files, parses the instruction, matches conditions, and creates a plan.
 6. **Review Proposed Changes:**
-   Switch to the **🔍 Preview Plan** tab:
+   Switch to the **Preview Plan** tab:
    - Verify detected document types, extracted subjects, and proposed target paths.
    - Inspect confidence scores and routing explanations.
    - Optionally edit individual targets or reject specific items.
-7. **Move Approved Files:**
-   Click **▶ Move Approved Files**. SortSense safely performs collision-safe atomic moves.
+7. **Execute approved batch:**
+   Click **Execute approved batch**. SortSense safely performs collision-safe atomic moves.
 8. **Verify Output:**
    Open `~/Documents/College/Examination Papers/` and verify that documents are neatly sorted into subject subfolders (e.g. `Examination Papers/NLP/`).
 9. **Demonstrate 1-Click Undo:**
@@ -443,7 +443,7 @@ python -m app.main --serve            # the same, plus the REST API on http://12
 4. Within seconds the file is renamed and moved into `~/Documents/Sorted/<category>/`.
 5. The **Dashboard** counters increment automatically.
 6. Low-confidence files appear in the **Review Queue** — click **Review** to pick a destination folder manually.
-7. Switch to the **✨ Intent & Rules** tab at any time to provide natural language instructions, configure custom rules, and preview batch organizations.
+7. Switch to the **Intent & Rules** tab at any time to provide natural language instructions, configure custom rules, and preview batch organizations.
 8. Use **Settings** to change the watched folders, the sorted folder, and what happens automatically. Choices are kept for the next launch.
 9. The review queue is also kept, and files that arrive while SortSense is closed are handled when it next starts. Files that were already there before you first ran SortSense are only touched when you ask.
 
