@@ -37,7 +37,28 @@ def _resolve_env_float(primary: str, fallback: str, default: float) -> float:
         return default
 
 
+def _resolve_env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name, "").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
+def _resolve_start_month() -> int:
+    raw = os.getenv("SORTSENSE_ACADEMIC_YEAR_START_MONTH", "").strip()
+    return int(raw) if raw.isdigit() and 1 <= int(raw) <= 12 else 8
+
+
 class Settings(BaseModel):
+    # Optional local AI (Ollama/Gemma). Off by default: nothing AI-related is imported,
+    # contacted or shown as missing unless the user turns this on.
+    enable_ai: bool = Field(default_factory=lambda: _resolve_env_bool("SORTSENSE_ENABLE_AI", False))
+
+    # Move confidently classified files automatically. False sends everything to review.
+    auto_organize: bool = Field(default_factory=lambda: _resolve_env_bool("SORTSENSE_AUTO_ORGANIZE", True))
+
     # Base URL of the local Ollama instance
     ollama_host: str = Field(
         default_factory=lambda: _resolve_env_str(
@@ -79,7 +100,7 @@ class Settings(BaseModel):
 
     # Academic year configuration (default starts in August, month 8)
     academic_year_start_month: int = Field(
-        default_factory=lambda: int(os.getenv("SORTSENSE_ACADEMIC_YEAR_START_MONTH", "8"))
+        default_factory=_resolve_start_month
     )
 
     # Intent-driven rule and history persistence paths
@@ -98,6 +119,23 @@ class Settings(BaseModel):
     default_organization_mode: str = Field(
         default_factory=lambda: os.getenv("SORTSENSE_DEFAULT_MODE", "hybrid")
     )
+
+    @property
+    def folder_roots(self) -> list[Path]:
+        """
+        Places searched for the user's existing folders.
+
+        SORTSENSE_FOLDER_ROOTS (separated by ';' on Windows, ':' elsewhere) replaces the
+        defaults. The sorted output directory is always included.
+        """
+        raw = os.getenv("SORTSENSE_FOLDER_ROOTS", "").strip()
+        if raw:
+            roots = [Path(p.strip()).expanduser() for p in raw.split(os.pathsep) if p.strip()]
+        else:
+            home = Path.home()
+            roots = [home / "Documents", home / "Desktop",
+                     home / "OneDrive" / "Documents", home / "OneDrive" / "Desktop"]
+        return [self.sorted_base_dir, *roots]
 
     @property
     def watched_dirs(self) -> set[Path]:

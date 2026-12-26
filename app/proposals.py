@@ -1,8 +1,9 @@
 """
-SortSense proposals: the approval-first layer between analysis and file moves.
+SortSense proposals: the layer between analysis and file moves.
 
-A Proposal is *only a suggestion*. Nothing touches the filesystem until the user
-approves it and ``ProposalManager.execute_approved`` is called. Execution goes
+A Proposal is *only a suggestion*. Nothing touches the filesystem until it is approved
+(by the user, or by the engine when it does not need review) and
+``ProposalManager.execute_approved`` is called. Execution goes
 through SafeFileExecutor, so path validation, collision safety, history and Undo
 all apply. Pure Python: no Tk, no Ollama.
 """
@@ -10,7 +11,6 @@ from __future__ import annotations
 
 import itertools
 import logging
-import re
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,44 +18,32 @@ from typing import TYPE_CHECKING, Callable
 
 from app.config import settings
 from app.intent.path_validator import PathValidator
+from app.naming import choose_filename, clean_filename, clean_folder_name
 
 if TYPE_CHECKING:
     from app.analysis_models import DocumentAnalysis
     from app.document import NormalizedDocument
+    from app.folder_index import FolderIndex
     from app.intent.executor import SafeFileExecutor
+    from app.intent.models import OrganizationRule
 
 logger = logging.getLogger(__name__)
 
 PENDING, APPROVED, REJECTED, EXECUTED, FAILED = "pending", "approved", "rejected", "executed", "failed"
+EXECUTING = "executing"
 
-_ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
-_MAX_STEM = 80
 _ids = itertools.count(1)
 
 
-def clean_folder_name(raw: str, fallback: str = "") -> str:
-    """Folder name safe for Windows, spaces preserved ('Discrete Mathematics')."""
-    name = _ILLEGAL.sub("", (raw or "").replace("..", "")).strip(" .")
-    name = re.sub(r"\s+", " ", name)
-    if name.split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}:
-        name = f"safe_{name}"
-    return name or fallback
-
-
-def clean_filename(raw: str, original_name: str) -> str:
-    """Safe filename that always keeps the original file's extension."""
-    ext = Path(original_name).suffix
-    base = (raw or "").strip()
-    if ext and base.lower().endswith(ext.lower()):
-        base = base[: -len(ext)]
-    for other_ext in [".pdf", ".txt", ".md", ".docx", ".doc"]:
-        if base.lower().endswith(other_ext):
-            base = base[: -len(other_ext)]
-    base = _ILLEGAL.sub("", base.replace("..", ""))
-    base = re.sub(r"\s+", "_", base).strip("._ ")[:_MAX_STEM].rstrip("._ ")
-    if not base or base.upper() in {"CON", "PRN", "AUX", "NUL"}:
-        return original_name
-    return f"{base}{ext}"
+@dataclass(frozen=True)
+class RuleOutcome:
+    """What the user's saved rules decided for one document."""
+    rule: "OrganizationRule | None" = None
+    destination: Path | None = None        # None => the rule only affects naming
+    filename: str | None = None
+    certain: bool = True                   # matched on facts, not on a weak classification
+    warnings: tuple[str, ...] = ()
+    needs_review: bool = False
 
 
 @dataclass
@@ -74,6 +62,7 @@ class Proposal:
     error: str | None = None
     operation_id: str | None = None
     executed_path: Path | None = None
+    rule: "OrganizationRule | None" = None
     id: int = field(default_factory=lambda: next(_ids))
 
     @property
@@ -86,13 +75,16 @@ def build_proposal(
     analysis: "DocumentAnalysis",
     base_dir: Path | None = None,
     threshold: float | None = None,
-    override: tuple[Path, str, str] | None = None,
+    outcome: RuleOutcome | None = None,
+    folder_index: "FolderIndex | None" = None,
 ) -> Proposal:
     """
-    Turn an analysis into a Proposal. Never invents a category: weak or missing
-    evidence keeps the original filename and leaves the destination for the user.
+    Turn an analysis into a Proposal. Never invents a category.
 
-    override = (destination_dir, filename, rule_name) from a saved user rule.
+    Destination, in order: the user's rule, an existing folder that fits, then
+    ``<base>/<category>``. With none of those the destination is left to the user.
+    An explicit rule that matched on facts is followed whatever the classifier's
+    confidence; everything else must reach the threshold or wait for review.
     """
     from app.validation import validate_analysis
 
@@ -101,41 +93,61 @@ def build_proposal(
     source = Path(document.file_path)
     warnings: list[str] = []
     evidence = list(analysis.evidence or [])
-    engine = analysis.source or "deterministic"
+    confidence = analysis.confidence
+    ruled = outcome is not None and outcome.rule is not None
 
-    val = validate_analysis(document, analysis)
-    for issue in val.issues:
-        warnings.append(f"Validation: {issue}")
+    validation = validate_analysis(document, analysis)
+    warnings += [f"Validation: {issue}" for issue in validation.issues]
+    # A wrong extension is corrected by the naming policy, so it is not a reason to stop
+    critical = [i for i in validation.issues if "does not end with correct extension" not in i]
 
-    uncertain = (
+    unknown = (
         analysis.category.strip().lower() in {"", "general"}
         or analysis.document_type == "Unclassified"
         or analysis.confidence < 0.35
         or document.extraction_status != "ok"
     )
-    if document.extraction_status != "ok":
+    if document.extraction_status not in ("ok", "unsupported"):
         warnings.append(f"Could not read content ({document.extraction_status}); original name kept.")
 
-    if override is not None:
-        dest, fname, rule_name = override
-        evidence.append(f"Matched saved rule '{rule_name}'")
-        proposal = Proposal(source, source.name, clean_filename(fname, source.name), analysis.category or "Rule",
-                            Path(dest), analysis.confidence, evidence, warnings, engine)
-    elif uncertain:
-        warnings.append("Not confident enough to suggest a category - choose a destination yourself.")
-        proposal = Proposal(source, source.name, source.name, "Unclassified", None,
-                            analysis.confidence, evidence, warnings, engine)
-    else:
-        category = clean_folder_name(analysis.category, "Unsorted")
-        name = clean_filename(analysis.new_filename, source.name)
-        proposal = Proposal(source, source.name, name, category, base / category,
-                            analysis.confidence, evidence, warnings, engine)
+    name = choose_filename(source.name, analysis.new_filename if document.extraction_status == "ok" else "")
+    category = "Unclassified" if unknown else clean_folder_name(analysis.category, "Unsorted")
+    destination: Path | None = None
+    needs_review = False
 
-    critical_issues = [i for i in val.issues if not ("does not end with correct extension" in i)]
-    if analysis.confidence < thr:
-        proposal.warnings.append(f"Confidence {analysis.confidence:.2f} is below the review threshold {thr:.2f}.")
-    proposal.needs_review = bool(critical_issues) or analysis.confidence < thr or proposal.destination_dir is None
-    if proposal.destination_dir is not None and (proposal.destination_dir / proposal.proposed_name).exists():
+    if ruled:
+        evidence.append(f"Matched saved rule '{outcome.rule.rule_name}'")
+        name = outcome.filename or name
+    if outcome is not None:
+        warnings += outcome.warnings
+        needs_review = outcome.needs_review
+
+    if ruled and outcome.destination is not None:
+        destination = Path(outcome.destination)
+        category = analysis.category if not unknown else outcome.rule.rule_name
+        needs_review = needs_review or not outcome.certain
+    else:
+        match = folder_index.match(document, analysis) if folder_index else None
+        if match and match.ambiguous:
+            needs_review = True
+            warnings.append("Several folders fit equally well: "
+                            + ", ".join(str(p) for p in (match.path, *match.alternatives)))
+        if match:
+            destination, confidence = match.path, match.confidence
+            category = match.path.name if unknown else category
+            evidence.append(match.reason)
+        elif unknown:
+            warnings.append("Not confident enough to suggest a category - choose a destination yourself.")
+        else:
+            destination = base / category
+        needs_review = needs_review or destination is None or confidence < thr
+        if confidence < thr:
+            warnings.append(f"Confidence {confidence:.2f} is below the review threshold {thr:.2f}.")
+
+    proposal = Proposal(source, source.name, name, category, destination, confidence, evidence, warnings,
+                        analysis.source or "deterministic", needs_review=needs_review or bool(critical),
+                        rule=outcome.rule if ruled else None)
+    if destination is not None and (destination / name).exists():
         proposal.warnings.append("A file with this name already exists there; a numbered copy will be created.")
     return proposal
 
@@ -168,7 +180,7 @@ class ProposalManager:
 
     def counts(self) -> dict[str, int]:
         with self._lock:
-            out = {s: 0 for s in (PENDING, APPROVED, REJECTED, EXECUTED, FAILED)}
+            out = {s: 0 for s in (PENDING, APPROVED, REJECTED, EXECUTING, EXECUTED, FAILED)}
             for p in self._items.values():
                 out[p.status] += 1
             return out
@@ -236,7 +248,7 @@ class ProposalManager:
         p = self._items.get(pid)
         if p is None:
             raise KeyError(f"Unknown proposal {pid}")
-        if p.status == EXECUTED:
+        if p.status in (EXECUTING, EXECUTED):
             raise ValueError("Proposal already executed.")
         return p
 
@@ -251,12 +263,15 @@ class ProposalManager:
         with self._lock:
             targets = [p for p in self._items.values()
                        if p.status == APPROVED and (ids is None or p.id in ids)]
+            for p in targets:  # claimed: a second concurrent call must not run them again
+                p.status = EXECUTING
         for p in targets:
             try:
                 if p.destination_dir is None:
                     raise ValueError("No destination chosen.")
                 record = self._executor.execute_move(
-                    p.source_path, Path(p.destination_dir), p.proposed_name, mode_name="approved")
+                    p.source_path, Path(p.destination_dir), p.proposed_name, rule=p.rule,
+                    mode_name="rule" if p.rule else p.engine)
                 p.status, p.operation_id = EXECUTED, record.operation_id
                 p.executed_path = Path(record.destination_path)
                 ok += 1

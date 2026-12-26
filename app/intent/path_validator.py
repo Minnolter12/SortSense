@@ -10,10 +10,13 @@ Guarantees:
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 
 # Illegal characters in filesystem component names across Windows/POSIX
@@ -24,6 +27,20 @@ _WINDOWS_RESERVED_NAMES = {
     "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
     "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 }
+
+
+def set_aside_corrupt(path: Path) -> None:
+    """Keep an unreadable rules/history file as '<name>.corrupt' so the next save cannot erase it."""
+    try:
+        backup = path.with_name(path.name + ".corrupt")
+        counter = 1
+        while backup.exists():
+            backup = path.with_name(f"{path.name}.corrupt{counter}")
+            counter += 1
+        path.replace(backup)
+        logger.error("Unreadable file kept as %s", backup)
+    except OSError as exc:
+        logger.error("Could not set aside %s: %s", path, exc)
 
 
 @dataclass(frozen=True)
@@ -97,7 +114,7 @@ class PathValidator:
 
         # Check individual parts for reserved device names
         for part in target_path.parts:
-            stem = Path(part).stem.upper()
+            stem = part.split(".")[0].strip().upper()
             if stem in _WINDOWS_RESERVED_NAMES:
                 issues.append(f"Path contains reserved device name: '{part}'.")
 

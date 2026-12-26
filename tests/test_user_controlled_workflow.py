@@ -369,7 +369,7 @@ class TestEngineStatus:
     def test_states(self, monkeypatch):
         import app.analyzer as az
         monkeypatch.setattr(az, "OLLAMA_INSTALLED", True)
-        monkeypatch.setattr(az, "ollama", MagicMock())
+        monkeypatch.setattr(az.settings, "enable_ai", True)
         cases = [((False, False, ""), "ollama_unavailable"), ((True, False, ""), "model_missing"),
                  ((True, True, ""), "gemma_active")]
         for ret, expected in cases:

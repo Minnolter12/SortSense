@@ -17,6 +17,7 @@ from pydantic import TypeAdapter
 
 from app.config import settings
 from app.intent.models import OrganizationRule
+from app.intent.path_validator import set_aside_corrupt
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +54,7 @@ class RuleManager:
                 return list(self._rules.values())
             except Exception as exc:
                 logger.error("Failed to load rules from %s: %s", self.storage_path, exc)
+                set_aside_corrupt(self.storage_path)
                 self._rules = {}
                 return []
 

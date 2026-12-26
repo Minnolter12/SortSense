@@ -9,7 +9,10 @@ corroboration. The result carries the matched terms so the UI can show why.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
+
+from app.naming import is_generic_filename
 
 # subject -> {term: weight}. Weight 3 = near-unique to the subject, 2 = strong, 1 = supporting.
 _LEXICON: dict[str, dict[str, int]] = {
@@ -93,7 +96,7 @@ _COMPILED: dict[str, list[tuple[str, int, re.Pattern[str]]]] = {
     for subj, terms in _LEXICON.items()
 }
 
-_TITLE_LINE_RE = re.compile(r"^\s*(?:topic|title|chapter|unit|module|lesson|subject|course|notification|circular|invoice|bill)\s*[:\-–]\s*(.+?)\s*$", re.I)
+_TITLE_LINE_RE = re.compile(r"^\s*(?:topic|title|chapter|unit|module|lesson|subject|sub|course|notification|circular)\s*[:\-–]\s*(.+?)\s*$", re.I)
 
 
 @dataclass(frozen=True)
@@ -155,43 +158,100 @@ def classify_topic(text: str, filename: str = "") -> TopicResult:
     return TopicResult(best, conf, hits[best], second_name, top, reasons)
 
 
+# Loose single-mention subject hints, used only for documents already known to be academic.
+_SUBJECT_HINTS: list[tuple[str, str]] = [
+    ("Python", r"python"), ("NLP", r"nlp|natural language processing"), ("Operating Systems", r"operating systems?|os"),
+    ("Machine Learning", r"machine learning|ml"), ("Artificial Intelligence", r"artificial intelligence|ai"),
+    ("DBMS", r"databases?|dbms|sql"), ("Computer Networks", r"computer networks?|networking"),
+    ("DSA", r"data structures?|algorithms?|dsa"), ("OOPS", r"oops?|object[ -]oriented"),
+    ("Discrete Mathematics", r"discrete math(?:ematics|s)?"),
+    ("Mathematics", r"mathematics|calculus|linear algebra|maths?"),
+    ("Physics", r"physics|electrodynamics|quantum"), ("Chemistry", r"chemistry"),
+]
+_HINTS = [(name, re.compile(rf"(?<![a-z0-9])(?:{pat})(?![a-z0-9])", re.I)) for name, pat in _SUBJECT_HINTS]
+
+# Every name a subject goes by, for matching folders and instructions.
+SUBJECT_ALIASES: dict[str, tuple[str, ...]] = {
+    "DBMS": ("dbms", "database", "databases", "database management systems", "database systems", "sql"),
+    "DSA": ("dsa", "data structures", "algorithms", "data structures and algorithms"),
+    "OOPS": ("oops", "oop", "object oriented programming"),
+    "Discrete Mathematics": ("discrete mathematics", "discrete maths", "discrete math", "discrete structures"),
+    "Operating Systems": ("operating systems", "os"),
+    "Computer Networks": ("computer networks", "networking", "cn"),
+    "Machine Learning": ("machine learning", "ml"),
+    "Artificial Intelligence": ("artificial intelligence", "ai"),
+    "NLP": ("nlp", "natural language processing"),
+    "Python": ("python", "python programming"),
+    "Mathematics": ("mathematics", "maths", "math"),
+    "Physics": ("physics",), "Chemistry": ("chemistry",),
+}
+
+
+def detect_subject(text: str) -> str | None:
+    """First subject named in *text* (underscores count as spaces)."""
+    text = text.replace("_", " ")
+    return next((name for name, pat in _HINTS if pat.search(text)), None)
+
+
+# Lines that open many documents but never describe them.
+_NOT_A_TITLE = re.compile(
+    r"^(?:dear|to|from|date|dated|page|ref|reference|confidential|draft|name|roll|phone|tel|email|e-mail|address|"
+    r"www|https?|cc|sir|madam|hi|hello|hey|thank\w*|regards|yours|sincerely)\b", re.I)
+
+
+def _is_title(line: str) -> bool:
+    if not 3 <= len(line) <= 80 or line.endswith((".", ",", ";", "?", "!")) or _NOT_A_TITLE.match(line):
+        return False
+    if "@" in line or "://" in line or len(line.split()) > 12:
+        return False
+    letters = sum(ch.isalpha() for ch in line)
+    return letters >= 3 and letters >= 0.5 * len(line.replace(" ", ""))
+
+
 def suggest_title(text: str, subject: str | None = None) -> str | None:
     """Pick a concise human title from the document content (no filename hardcoding)."""
     lines = _lines(text[:3000])
     for ln in lines[:15]:
         m = _TITLE_LINE_RE.match(ln)
-        if m:
-            return _clean_title(m.group(1))
+        if m and (title := clean_title(m.group(1))) and re.search(r"[^\W\d_]{2}", title):
+            return title
     for ln in lines[:8]:
         md = re.match(r"^#{1,3}\s+(.+)$", ln)
-        if md:
-            return _clean_title(md.group(1))
+        if md and (title := clean_title(md.group(1))):
+            return title
     for ln in lines[:8]:
-        if re.search(r"\b(tax invoice|invoice|payment receipt|fee receipt|circular|notification|examination paper|question paper|lecture notes|study material)\b", ln, re.I):
-            ct = _clean_title(ln)
-            if ct:
-                return ct
-    if lines:
-        first = lines[0]
-        if 3 <= len(first) <= 80 and not first.endswith((".", ",", ";")):
-            return _clean_title(first)
+        if _is_title(ln) and re.search(
+                r"\b(circular|notification|examination paper|question paper|lecture notes|study material|"
+                r"agreement|certificate|minutes)\b", ln, re.I):
+            return clean_title(ln)
+    for ln in lines[:3]:
+        if _is_title(ln) and not is_generic_filename(ln):  # "Notes" alone is no better than the old name
+            return clean_title(ln)
     return None
 
 
-def _clean_title(raw: str) -> str | None:
-    raw = re.sub(r"[`*_#>]+", "", raw)
-    raw = re.sub(r"[^\w\s&+\-]", " ", raw)
-    words = raw.split()[:8]
+_SMALL_WORDS = {"and", "or", "of", "the", "in", "to", "a", "an", "for", "with", "on", "by"}
+_ACRONYMS = {"BST", "BFS", "DFS", "SQL", "ACID", "DBMS", "DSA", "OOP", "OOPS", "NLP", "TCP", "UDP", "ER", "OS", "AI",
+             "ML", "IT", "1NF", "2NF", "3NF"}
+
+
+def clean_title(raw: str) -> str | None:
+    """'DBMS LAB - SQL JOINS' -> 'DBMS_Lab_SQL_Joins'. Keeps non-Latin scripts and mixed-case names intact."""
+    raw = re.sub(r"[`*_#>]+", " ", raw)
+    # \w excludes combining vowel signs (Hindi, Tamil...), so test the Unicode category instead
+    raw = "".join(ch if ch.isalnum() or ch in "&+-" or unicodedata.category(ch)[0] == "M" else " " for ch in raw)
+    words = [w for w in raw.split() if w.strip("-&+")][:8]
     if not words:
         return None
-    small = {"and", "or", "of", "the", "in", "to", "a", "an", "for", "with"}
+    shouting = raw.isupper()
     out = []
     for i, w in enumerate(words):
-        if w.isupper() and len(w) <= 4 and w.upper() in {"BST", "BFS", "DFS", "SQL", "ACID", "DBMS", "DSA", "OOP", "OOPS", "NLP", "TCP", "UDP", "ER", "1NF", "2NF", "3NF"}:
+        if w.upper() in _ACRONYMS and w.isupper():
             out.append(w)
-        elif w.lower() in small and i:
+        elif w.lower() in _SMALL_WORDS and i:
             out.append(w.lower())
+        elif w[0].isdigit():
+            out.append(w.upper())
         else:
-            out.append(w.capitalize() if not w[0].isdigit() else w.upper())
-    title = "_".join(out)
-    return title[:60].rstrip("_") or None
+            out.append(w.capitalize() if shouting else w[0].upper() + w[1:])
+    return "_".join(out)[:60].rstrip("_-") or None

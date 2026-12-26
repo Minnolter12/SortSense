@@ -1,14 +1,14 @@
 """
-FileMind Organization Decision Engine.
+SortSense Organization Decision Engine.
 
 Converts a validated DocumentAnalysis into a deterministic, safe
-OrganizationDecision.  Never calls Gemma or any external service.
+OrganizationDecision.  Never calls an LLM or any external service.
 
 Architecture position:
     DocumentAnalysis + ValidationResult  →  decide()  →  OrganizationDecision
 
 Design principle:
-    Gemma interprets.  Python decides.
+    Analysis interprets.  Python decides.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import BaseModel, ConfigDict
 
 from app.config import settings
+from app.naming import is_generic_filename
 
 if TYPE_CHECKING:
     from app.analysis_models import DocumentAnalysis
@@ -53,6 +54,7 @@ _CATEGORY_FOLDERS: dict[str, str] = {
     "notes":        "Documents/Notes",
     "contract":     "Documents/Contracts",
     "presentation": "Documents/Presentations",
+    "bill":         "Documents/Bills",
     "general":      "Documents/General",
 }
 
@@ -63,6 +65,7 @@ _CATEGORY_FOLDERS: dict[str, str] = {
 
 _TYPE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\binvoice\b",      re.IGNORECASE), "invoice"),
+    (re.compile(r"(?:\b|_)bill\b",  re.IGNORECASE), "bill"),
     (re.compile(r"\breceipt\b",      re.IGNORECASE), "receipt"),
     (re.compile(r"\bresume\b|\bcv\b|\bcurriculum vitae\b", re.IGNORECASE), "resume"),
     (re.compile(r"\bacademic\b|\bpaper\b|\bthesis\b|\bdissertation\b|\bjournal\b|\bresearch\b", re.IGNORECASE), "academic"),
@@ -131,7 +134,7 @@ def _safe_stem(raw: str) -> str:
     return stem or "document"
 
 
-def _build_filename(analysis: "DocumentAnalysis", original_extension: str) -> str:
+def _build_filename(analysis: "DocumentAnalysis", original_extension: str, original_name: str = "") -> str:
     """
     Generate a safe suggested filename from the analysis summary/type.
 
@@ -139,6 +142,8 @@ def _build_filename(analysis: "DocumentAnalysis", original_extension: str) -> st
     and deterministic; falls back to a sanitised slice of the summary.
     """
     ext = original_extension.lstrip(".")
+    if original_name and not is_generic_filename(original_name):
+        return original_name  # already descriptive: leave it alone
     # Prefer the analyzer's content-based filename (REGRESSION FIX: it used to be
     # discarded and every file was renamed after its document_type, e.g. "Unclassified.txt").
     proposed = analysis.new_filename.strip()
@@ -160,6 +165,7 @@ def decide(
     analysis: "DocumentAnalysis",
     validation: "ValidationResult",
     original_extension: str = "",
+    original_name: str = "",
 ) -> OrganizationDecision:
     """
     Produce a deterministic OrganizationDecision.
@@ -167,16 +173,18 @@ def decide(
     Parameters
     ----------
     analysis:
-        Structured analysis returned by Gemma.
+        Structured analysis of the document.
     validation:
         Result of the deterministic validation pass.
     original_extension:
         The file's original extension (e.g. "pdf", "txt").
         Used to preserve the extension in the suggested filename.
+    original_name:
+        The file's current name. A descriptive one is kept.
     """
     category = _classify_category(analysis.document_type)
     destination = _CATEGORY_FOLDERS.get(category, _CATEGORY_FOLDERS["general"])
-    suggested_filename = _build_filename(analysis, original_extension)
+    suggested_filename = _build_filename(analysis, original_extension, original_name)
 
     threshold = settings.confidence_threshold
 

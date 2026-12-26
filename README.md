@@ -1,6 +1,6 @@
-# SortSense — Gemma Local File Organizer
+# SortSense — Offline File Organizer
 
-> An offline, privacy-first desktop application that automatically reads, semantically categorises, and organises incoming downloads using a locally running **Gemma 4** model — zero cloud, zero uploads.
+> An offline, privacy-first desktop application that automatically reads, renames, and organises incoming downloads — zero cloud, zero uploads, no AI model required. A local **Gemma 4** model can be switched on as an optional extra.
 
 ## Team
 
@@ -39,23 +39,24 @@ This cannot understand the *meaning* of a document — two `.pdf` files could be
 
 ## Solution
 
-SortSense is a lightweight background daemon combined with a live desktop dashboard. When a new document arrives in any watched folder:
+SortSense is a lightweight background organizer with a live desktop dashboard. When a new document arrives in any watched folder:
 
-1. **Detect** — `watchdog` fires a filesystem event instantly.
+1. **Detect** — `watchdog` reports the new file; SortSense waits until the download has finished.
 2. **Extract** — `pypdf` or plain-text extraction pulls the document's content.
-3. **Classify** — Extracted text is sent to a locally running **Gemma 4** model via Ollama.
-4. **Validate** — A deterministic Python validation layer checks the structured JSON response for safety and confidence.
-5. **Organise** — The file is atomically renamed and moved into the correct category subfolder, with smart deduplication if the folder already exists.
-6. **Display** — The desktop GUI updates its counters, Activity Log, and Review Queue in real time.
+3. **Understand** — a deterministic, offline engine recognizes the document type, date, organization, subject and title. No AI model is needed.
+4. **Decide** — your saved rules come first, then a matching folder you already have (including one created a moment ago), then the default category.
+5. **Organise** — the file is moved without ever overwriting anything. Junk names are replaced; good names are kept.
+6. **Ask when unsure** — unclear documents stay where they are and appear in the Review Queue.
 
-All processing stays on the user's machine.
+Every move is logged and can be undone with one click. All processing stays on the user's machine.
 
 ### Key Features
 
 - **Semantic understanding** — classifies by *content*, not just extension.
 - **Intent-Driven Natural Language Engine** — express complex organization rules in plain English (e.g., *"Move all examination question papers from this academic year into Examination Papers"*).
 - **Three Organization Modes** — Mode A (AI-Directed), Mode B (Manual Destination), and Mode C (Hybrid - Default).
-- **100% offline & private** — Gemma 4 runs via local Ollama; zero telemetry, zero cloud uploads.
+- **100% offline & private** — works with no AI installed; zero telemetry, zero cloud uploads.
+- **Live folder discovery** — create a folder such as `Electricity Bills` and matching files start going there, with no restart.
 - **Pre-Execution Organization Preview** — full inspection of routing plans, confidence scores, detected academic years, and warnings with per-file approve/reject/edit controls before any files move.
 - **Deterministic Safe File Execution** — path-traversal & symlink escape guards, collision-safe automatic suffixing, and no silent overwrites.
 - **Full History & 1-Click Rollback** — persistent operation journal enabling instant undo of executed batches.
@@ -68,18 +69,18 @@ All processing stays on the user's machine.
 
 ## Innovation and Differentiation
 
-Traditional organisers match extensions. SortSense reads the document, asks a local LLM what it means, and files it semantically:
+Traditional organisers match extensions. SortSense reads the document, works out what it is, and files it by meaning:
 
 ```
-Electricity bill PDF  →  Gemma 4  →  Utilities/Electricity_Bill_September_2026.pdf
-Signals & Systems notes  →  Gemma 4  →  Study_Notes/Signals_Systems_Semester_Notes.pdf
+DOC-WA0012.pdf (electricity bill)  →  Utilities/Electricity_Bill_September_2026.pdf
+a8f31c92.pdf (invoice)             →  Finance/ACME_Labs_Tax_Invoice_INV-9842_March_2026.pdf
 ```
 
 The key differentiators are:
 
-- **Local edge inference** — open-weight Gemma 4 runs on-device; no API costs or internet dependency.
+- **Deterministic first** — the same document always gives the same result, instantly, on any machine. Optional Gemma 4 is consulted only when that result is unsure.
 - **Confidence guardrails** — files below the configurable confidence threshold go to a Review Queue instead of being silently misplaced.
-- **Structured + validated output** — Gemma is prompted for strict JSON; a Python layer blocks path-traversal characters, wrong extensions, and empty responses before any filesystem operation.
+- **Validated output** — whichever engine produced the suggestion, a Python layer blocks path-traversal characters, wrong extensions, and empty responses before any filesystem operation.
 - **Smart existing-folder reuse** — scans the output directory for a matching subfolder before creating a new one, preventing fragmentation.
 
 ## Technical Implementation
@@ -91,12 +92,12 @@ The key differentiators are:
 ```mermaid
 flowchart TD
     subgraph Natural_Language_Engine["1. Natural-Language Instruction Engine"]
-        NL["Natural-Language Instruction\ne.g., 'Organize exam papers by subject'"] --> IP["InstructionParser\nLocal Gemma 4 / Heuristic"]
+        NL["Natural-Language Instruction\ne.g., 'Organize exam papers by subject'"] --> IP["InstructionParser\nOffline (optional Gemma fallback)"]
         IP -->|"Validated Schema"| RM["RuleManager\nAtomic JSON Persistence"]
     end
 
     subgraph Destination_Intelligence["2. Destination Intelligence Layer"]
-        FILES["Input Documents\n(Downloads / Folder)"] --> ING["Text Ingestion & Analysis\npypdf / Ollama"]
+        FILES["Input Documents\n(Downloads / Folder)"] --> ING["Text Ingestion & Analysis\npypdf / offline engine"]
         ING --> MTCH["RuleMatcher\nMulti-Condition Evaluation & Conflict Detection"]
         RM --> MTCH
         MTCH --> DR["DestinationResolver\n5-Tier Priority & Hybrid Precedence"]
@@ -119,10 +120,10 @@ flowchart TD
 flowchart LR
     A["New File in\nDownloads / WhatsApp"] --> B["Watchdog\nEvent Listener"]
     B --> C["Text Extraction\npypdf / plain-text"]
-    C --> D["Local Ollama\nGemma 4"]
-    D --> E["Structured JSON\ncategory + new_filename\n+ confidence"]
+    C --> D["Offline engine\ntype, date, organization, subject"]
+    D --> E["Suggestion\ncategory + filename\n+ confidence"]
     E --> F["Validation Layer\nsafety + confidence check"]
-    F -->|"≥ threshold"| G["Smart Folder Search\nexisting or new"]
+    F -->|"≥ threshold"| G["Rules, then existing folders,\nthen default category"]
     F -->|"< threshold"| H["Review Queue\nGUI"]
     G --> I["Atomic Move & Rename\nSorted/ directory"]
     I --> J["Live Dashboard Update\ncounters + activity log"]
@@ -134,19 +135,23 @@ flowchart LR
 | Category | Technologies |
 | -------- | ------------ |
 | Frontend | CustomTkinter desktop GUI (Obsidian/Emerald theme) with Intent & Preview panes |
-| Backend | Python 3.13, Pydantic v2, `watchdog`, `shutil` |
+| Backend | Python 3.11+, Pydantic v2, `watchdog`, `shutil` |
 | Persistence | Atomic local JSON journals (`rules.json`, `history.json`) — zero cloud |
-| AI / ML | Gemma 4 (`gemma4:e4b`) via Ollama, structured JSON prompting & heuristics |
-| Infrastructure | Local Ollama daemon, OS filesystem APIs |
+| AI (optional, off by default) | Gemma 4 (`gemma4:e4b`) via Ollama |
+| Infrastructure | OS filesystem APIs |
 | APIs / Services | N/A — fully offline, zero telemetry |
 
 ### How It Works
 
 | Layer | Module | Responsibility |
 | ----- | ------ | -------------- |
+| Engine | `app/engine.py` | UI-independent service: watch, process, rules, undo. The GUI and command line are thin layers over it |
 | Watcher | `app/watcher.py` + `app/browser_paths.py` | Detects Chrome, Firefox & OS-default download paths; fires `FileEvent` on new files |
 | Ingestion | `app/ingestion.py` | Extracts text from `.pdf`, `.txt`, `.md` using `pypdf` |
-| Analyser | `app/analyzer.py` | Sends extracted text to Ollama, parses `DocumentAnalysis` JSON |
+| Offline analysis | `app/heuristics.py`, `app/doctypes.py`, `app/extraction.py`, `app/topics.py` | Recognizes type, date, organization, subject and title |
+| Naming | `app/naming.py` | Detects junk filenames and builds clean, safe ones |
+| Folder discovery | `app/folder_index.py` | Finds the user's folders, including new ones, and matches documents to them |
+| Optional AI | `app/analyzer.py` | Asks local Gemma only when enabled, ready, and the offline result is unsure |
 | Validation | `app/validation.py` | Blocks path-traversal, wrong extensions, null bytes; returns `ValidationResult` |
 | Instruction Parser | `app/intent/instruction_parser.py` | Converts natural-language instructions into validated Pydantic rules |
 | Rule Manager | `app/intent/rule_manager.py` | Thread-safe atomic JSON persistence for user rules (CRUD, enable/disable) |
@@ -175,9 +180,9 @@ SortSense features an intent-driven organization architecture, allowing users to
 
 | Mode | Identifier | Description | Example Workflow |
 | ---- | ---------- | ----------- | ---------------- |
-| **Mode A: AI-Directed** | `ai_directed` | The user provides a high-level natural language instruction. Gemma analyzes file content, identifies document types, subjects, and dates, and proposes a complete folder hierarchy. | *"Organize all my college documents by subject and semester."* &rarr; Proposes `College/<Subject>/<Semester>/` hierarchy. |
-| **Mode B: Manual Destination** | `manual_destination` | The user chooses the destination folder via folder picker. The AI identifies matching files and routes them directly to the chosen folder. | User selects `D:/College/Exam Papers/` and instructs *"Find all 2026 exam papers"*. |
-| **Mode C: Hybrid (Default)** | `hybrid` | The user provides an instruction **and** manually selects a root destination folder. The manually selected root takes strict precedence, while AI organizes subfolders inside it. | User selects `D:/College/Exam Papers/` with instruction *"Move exam papers by subject"*. &rarr; Files go to `D:/College/Exam Papers/<Subject>/`. |
+| **Mode A: AI-Directed** | `ai_directed` | The user provides a high-level natural language instruction. SortSense analyzes file content, identifies document types, subjects, and dates, and proposes a complete folder hierarchy. | *"Organize all my college documents by subject and semester."* &rarr; Proposes `College/<Subject>/<Semester>/` hierarchy. |
+| **Mode B: Manual Destination** | `manual_destination` | The user chooses the destination folder via folder picker. SortSense identifies matching files and routes them directly to the chosen folder. | User selects `D:/College/Exam Papers/` and instructs *"Find all 2026 exam papers"*. |
+| **Mode C: Hybrid (Default)** | `hybrid` | The user provides an instruction **and** manually selects a root destination folder. The manually selected root takes strict precedence, while SortSense organizes subfolders inside it. | User selects `D:/College/Exam Papers/` with instruction *"Move exam papers by subject"*. &rarr; Files go to `D:/College/Exam Papers/<Subject>/`. |
 
 ### Natural-Language Instruction Engine
 
@@ -248,8 +253,8 @@ The Destination Intelligence Layer separates concerns into dedicated, single-res
 4. **`DestinationResolver`** — Resolves final target paths according to strict 5-tier priority:
    1. *Explicit manual destination* for current operation.
    2. *Matching saved user rule*.
-   3. *AI-generated category suggestion*.
-   4. *Existing default category folder*.
+   3. *Matching folder the user already has*.
+   4. *Default category for the recognized type*.
    5. *Review queue fallback*.
 5. **`FolderBrowser`** — Safe cross-platform directory browsing and creation.
 6. **`PathValidator`** — Guards against directory traversal (`../`), null bytes, Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`), and symlink escapes.
@@ -257,7 +262,7 @@ The Destination Intelligence Layer separates concerns into dedicated, single-res
 
 ### Organization Preview & Safe Execution
 
-- **No Silent Moves:** The AI proposes; the user inspects the preview before any execution.
+- **Batch preview:** For batches, SortSense proposes and the user inspects the plan before anything moves. New downloads are filed automatically when the result is certain; set `SORTSENSE_AUTO_ORGANIZE=false` to approve every file yourself.
 - **Per-File Review:** In the **Preview Plan** tab, users can approve, reject, or edit proposed destinations for individual files or approve the whole batch.
 - **Deterministic Safe File Executor (`SafeFileExecutor`):** Validates paths, enforces permissions, and applies collision avoidance (appending `_1`, `_2` suffixes rather than overwriting).
 - **Operation Journal & 1-Click Rollback (`HistoryManager`):** Every operation is recorded in `history.json`. Clicking **↩ Undo Move** safely moves files back to their original locations.
@@ -330,7 +335,7 @@ The demo covers: launching the app, dropping a test PDF into the watched directo
 
 ### AI / Models
 
-- **Gemma 4 (`gemma4:e4b`):** Core classification model. Given extracted document text, it returns a structured JSON object containing `category`, `new_filename`, `document_type`, `summary`, `confidence`, and `suggested_action`. Runs 100% locally via Ollama.
+- **Gemma 4 (`gemma4:e4b`), optional and off by default:** a second opinion for documents the offline engine is unsure about. Given extracted document text, it returns a structured JSON object containing `category`, `new_filename`, `document_type`, `summary`, `confidence`, and `suggested_action`. Runs 100% locally via Ollama.
 
 ### Open Source Components
 
@@ -338,17 +343,17 @@ The demo covers: launching the app, dropping a test PDF into the watched directo
 - **[`pypdf`](https://github.com/py-pdf/pypdf) (BSD):** PDF text extraction — used in the ingestion layer.
 - **[`customtkinter`](https://github.com/TomSchimansky/CustomTkinter) (MIT):** Modern Tkinter widgets — used to build the desktop dashboard.
 - **[`pydantic`](https://github.com/pydantic/pydantic) (MIT):** Data validation — used for all structured data models across the pipeline.
-- **[`ollama-python`](https://github.com/ollama/ollama-python) (MIT):** Python client for the local Ollama daemon.
-- **[`pytest`](https://github.com/pytest-dev/pytest) (MIT):** Test framework — 240 automated tests covering pipeline, intent rules, path safety, offline fallback, and rollback.
+- **[`ollama-python`](https://github.com/ollama/ollama-python) (MIT):** Optional Python client for the local Ollama daemon (`requirements-ai.txt`).
+- **[`pytest`](https://github.com/pytest-dev/pytest) (MIT):** Test framework — 400 automated tests covering pipeline, intent rules, path safety, offline fallback, and rollback.
 
 ## Setup and Usage
 
 ### Prerequisites
 
 - Python 3.11 or higher
-- [Ollama](https://ollama.com/) installed and running
-- `gemma4:e4b` model pulled (`ollama pull gemma4:e4b`)
 - Git
+
+Ollama and Gemma are **not** needed. See [Optional Ollama & Gemma 4 Setup](#optional-ollama--gemma-4-setup).
 
 ### Installation
 
@@ -368,7 +373,7 @@ chmod +x setup.sh
 setup.bat
 ```
 
-The setup script creates a Python virtual environment, installs all dependencies from `requirements.txt`, verifies Ollama is running, and pulls the Gemma model if not already present.
+The setup script creates a Python virtual environment, and installs all dependencies from `requirements.txt`.
 
 ### Environment Variables
 
@@ -376,10 +381,13 @@ All settings have sensible defaults and can be configured via environment variab
 
 | Setting | Preferred Variable | Legacy Fallback | Default |
 |---|---|---|---|
+| Optional AI | `SORTSENSE_ENABLE_AI` | — | `false` |
+| File certain matches automatically | `SORTSENSE_AUTO_ORGANIZE` | — | `true` |
+| Folders searched for existing destinations | `SORTSENSE_FOLDER_ROOTS` | — | sorted folder, Documents, Desktop |
 | Ollama Host | `SORTSENSE_OLLAMA_HOST` | `FILEMIND_OLLAMA_HOST` | `http://localhost:11434` |
 | Gemma Model | `SORTSENSE_GEMMA_MODEL` | `FILEMIND_GEMMA_MODEL` | `gemma4:e4b` |
 | Confidence Threshold | `SORTSENSE_CONFIDENCE_THRESHOLD` | `FILEMIND_CONFIDENCE_THRESHOLD` | `0.85` |
-| Sorted Output Directory | `SORTSENSE_SORTED_DIR` | `FILEMIND_SORTED_DIR` | `~/SortSense/Sorted` |
+| Sorted Output Directory | `SORTSENSE_SORTED_DIR` | `FILEMIND_SORTED_DIR` | `~/Documents/Sorted` |
 | Watched Directory | `SORTSENSE_WATCHED_DIR` | `FILEMIND_WATCHED_DIR` | `~/Downloads` |
 
 Precedence order:
@@ -390,8 +398,6 @@ Precedence order:
 Example configuration:
 
 ```env
-SORTSENSE_OLLAMA_HOST=http://localhost:11434
-SORTSENSE_GEMMA_MODEL=gemma4:e4b
 SORTSENSE_CONFIDENCE_THRESHOLD=0.85
 SORTSENSE_SORTED_DIR=/path/to/custom/Sorted
 SORTSENSE_WATCHED_DIR=/path/to/custom/watch/folder
@@ -411,6 +417,12 @@ python -m app.gui
 python -m app.gui
 ```
 
+**Without a window** (servers, scripts):
+```bash
+python -m app.main --add-rule "Put all electricity bills in Utilities/Power by year"
+python -m app.main --watch            # add --dry-run to only print what would happen
+```
+
 ### Usage
 
 1. The desktop window opens and immediately starts watching your Downloads folder (and any browser-specific download paths it detects).
@@ -424,7 +436,7 @@ python -m app.gui
 
 ### Running the Test Suite
 
-The SortSense automated test suite contains **240 unit, integration, and security tests**. All tests are 100% deterministic and offline, using mocked LLM responses with zero cloud or live Ollama network dependencies.
+The SortSense automated test suite contains **400 unit, integration, and security tests**. They run offline and need neither Ollama nor its Python package. The GUI tests need `tkinter` and, on Linux, a display (`xvfb-run pytest`).
 
 ```bash
 # Run the entire test suite
@@ -439,7 +451,8 @@ pytest -v
 
 #### Test Suite Breakdown
 
-- **Offline & Zero-Ollama Usability (`tests/test_offline_mode.py`):** Uninstalled Ollama simulation (`ollama = None`), unreachable daemon failover, evidence-based confidence scoring, ambiguous file review isolation, Mode B manual independence, fast health-check cooldown, and end-to-end plan/execute/undo rollback.
+- **Core product, end to end (`tests/test_core_engine.py`):** Content-based naming, live folder discovery, plain-language rules, real filesystem watching, review, undo, move safety, and AI staying off by default.
+- **Offline & Zero-Ollama Usability (`tests/test_offline_mode.py`):** Missing Ollama package, unreachable daemon failover, evidence-based confidence scoring, ambiguous file review isolation, Mode B manual independence, fast health-check cooldown, and end-to-end plan/execute/undo rollback.
 - **Natural Language Parsing & Rules (`tests/test_instruction_parser.py`, `tests/test_rule_manager.py`, `tests/test_rule_matcher.py`):** Structured rule extraction, invalid model outputs, ambiguous input clarification, atomic JSON persistence, and multi-factor rule matching.
 - **Intent Models & Configuration (`tests/test_intent_models.py`, `tests/test_config.py`):** Pydantic schemas, validation constraints, and configurable academic year calculation.
 - **Destination Intelligence & Organization Modes (`tests/test_destination_resolver.py`, `tests/test_modes_integration.py`):** Mode A (AI-Directed), Mode B (Manual Destination), Mode C (Hybrid), manual overrides, and 5-tier conflict resolution.
@@ -476,7 +489,7 @@ Running `unins000.exe` or uninstalling via Windows Settings removes application 
 
 ### Optional Ollama & Gemma 4 Setup
 
-SortSense operates out-of-the-box with full manual, rule-based, and preview organization without Ollama. To enable generative semantic classification:
+Everything in SortSense works without Ollama, and AI is off by default. To add a second opinion for documents the offline engine is unsure about:
 
 1. Install [Ollama](https://ollama.com) (or via `winget install Ollama.Ollama`).
 2. Pull the configured Gemma 4 model:
@@ -484,7 +497,10 @@ SortSense operates out-of-the-box with full manual, rule-based, and preview orga
    ollama pull gemma4:e4b
    ```
    *(To use standard models like `gemma2:2b`, set the environment variable `SORTSENSE_GEMMA_MODEL=gemma2:2b`)*
-3. Launch SortSense. The dashboard automatically detects Ollama and switches to **🟢 Online · Gemma 4 AI Active** with zero application restarts required.
+3. Running from source? Install the client: `pip install -r requirements-ai.txt`.
+4. Set `SORTSENSE_ENABLE_AI=true` before launching, or use the AI switch in **Settings** (which lasts until the app is closed).
+
+If Ollama is later stopped or removed, SortSense carries on with the offline engine.
 
 ## Devpost Submission
 

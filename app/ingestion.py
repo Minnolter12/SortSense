@@ -12,6 +12,7 @@ No dependency on the watcher, AI, Ollama, or database layers.
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 
 from app.document import NormalizedDocument
@@ -46,42 +47,55 @@ def _base_fields(path: Path) -> dict:
     }
 
 
-def _make_doc(path: Path, text: str, page_count: int | None, status: str) -> NormalizedDocument:
+def _clean_metadata_title(raw: object) -> str | None:
+    """PDF 'Title', minus the 'Microsoft Word - ' prefix and trailing extension authoring tools add."""
+    title = re.sub(r"^Microsoft (?:Word|PowerPoint|Excel) - ", "", str(raw or "").strip())
+    title = re.sub(r"\.(?:docx?|pdf|pptx?|xlsx?|txt|indd|tex)$", "", title, flags=re.I).strip()
+    return title or None
+
+
+def _make_doc(path: Path, text: str, page_count: int | None, status: str,
+              title: str | None = None) -> NormalizedDocument:
     return NormalizedDocument(
         **_base_fields(path),
         text=text,
         character_count=len(text),
         page_count=page_count,
         extraction_status=status,
+        title=title,
     )
 
 
-def _extract_pdf_pymupdf(path: Path) -> tuple[str, int, bool]:
-    """Return (text, page_count, encrypted). Raises on unreadable files."""
+def _extract_pdf_pymupdf(path: Path) -> tuple[str, int, bool, str | None]:
+    """Return (text, page_count, encrypted, metadata_title). Raises on unreadable files."""
     import pymupdf
 
     doc = pymupdf.open(str(path))
     try:
         if getattr(doc, "needs_pass", False):
-            return "", 0, True
+            return "", 0, True, None
         pages = [page.get_text() for page in doc]
-        return "\n".join(pages), len(doc), False
+        return "\n".join(pages), len(doc), False, _clean_metadata_title((doc.metadata or {}).get("title"))
     finally:
         doc.close()
 
 
-def _extract_pdf_pypdf(path: Path) -> tuple[str, int, bool]:
+def _extract_pdf_pypdf(path: Path) -> tuple[str, int, bool, str | None]:
     from pypdf import PdfReader
 
     reader = PdfReader(str(path))
     if reader.is_encrypted:
         try:
             if not reader.decrypt(""):
-                return "", 0, True
+                return "", 0, True, None
         except Exception:
-            return "", 0, True
+            return "", 0, True, None
     pages = [(page.extract_text() or "") for page in reader.pages]
-    return "\n".join(pages), len(reader.pages), False
+    try:
+        title = _clean_metadata_title(reader.metadata.title if reader.metadata else None)
+    except Exception:  # malformed metadata must not lose the text
+        title = None
+    return "\n".join(pages), len(reader.pages), False, title
 
 
 def _ingest_pdf(path: Path) -> NormalizedDocument:
@@ -102,7 +116,7 @@ def _ingest_pdf(path: Path) -> NormalizedDocument:
 
     for extract in extractors:
         try:
-            text, page_count, encrypted = extract(path)
+            text, page_count, encrypted, title = extract(path)
         except Exception as exc:
             logger.warning("PDF extraction with %s failed for %s: %s", extract.__name__, path, exc)
             continue
@@ -110,7 +124,7 @@ def _ingest_pdf(path: Path) -> NormalizedDocument:
             logger.warning("Encrypted PDF cannot be read: %s", path)
             return _make_doc(path, text="", page_count=None, status="error")
         status = "ok" if text.strip() else "empty"  # image-only PDFs end up here (no OCR)
-        return _make_doc(path, text=text, page_count=page_count, status=status)
+        return _make_doc(path, text=text, page_count=page_count, status=status, title=title)
     return _make_doc(path, text="", page_count=None, status="error")
 
 

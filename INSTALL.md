@@ -18,9 +18,9 @@
 
 1. SortSense opens the Dashboard. If running for the first time, a welcome dialog appears.
 2. Go to **Settings** → set your watch folder (default: `Downloads`).
-3. Set your sorted output folder (default: `Documents\SortSense-Sorted`).
-4. Click **Save**.
-5. Drop or save a file in the watched folder — it appears in the **Review Queue** within a few seconds.
+3. Set your sorted output folder (default: `Documents\Sorted`).
+4. Click **Save**. These choices last until the app is closed; to keep them, set `SORTSENSE_WATCHED_DIR` and `SORTSENSE_SORTED_DIR`.
+5. Drop or save a file in the watched folder. Recognized documents are renamed and filed within a few seconds; unclear ones appear in the **Review Queue**.
 
 ---
 
@@ -30,7 +30,6 @@ All user data lives in `%USERPROFILE%\.sortsense\`:
 
 ```
 ~\.sortsense\
-  config.json      — watched dirs, output dir, Ollama settings
   rules.json       — your saved organization rules
   history.json     — move history (for Undo)
   first_run        — marker file (delete to re-trigger welcome dialog)
@@ -42,23 +41,19 @@ All user data lives in `%USERPROFILE%\.sortsense\`:
 
 ## Enable Optional AI (Ollama + Gemma)
 
-> **SortSense works fully offline without this.** Only do this if you want AI-powered suggestions.
+> **SortSense works fully without this, and AI is off by default.** Gemma is only a second opinion for documents the offline engine is unsure about.
 
 ```powershell
-# 1. Download and install Ollama
-#    https://ollama.com/download/windows  (~80 MB installer)
+# 1. Install Ollama: https://ollama.com/download/windows
 
-# 2. Pull the Gemma model (~6.6 GB — only needed once)
+# 2. Pull the Gemma model (several GB, only needed once)
 ollama pull gemma4:e4b
 
-# 3. (optional) verify it works
-ollama run gemma4:e4b "Hello"
-
-# 4. Restart SortSense — it detects Ollama automatically
-#    Dashboard badge changes to "Gemma AI Active"
+# 3. Turn AI on, then start SortSense from a new session
+setx SORTSENSE_ENABLE_AI true
 ```
 
-To stop using Ollama: just stop/uninstall Ollama. SortSense falls back to deterministic mode.
+The AI switch in **Settings** does the same until the app is closed. To turn AI off again: `setx SORTSENSE_ENABLE_AI false`.
 
 ---
 
@@ -69,14 +64,16 @@ For each test machine, verify:
 - [ ] Installer runs without admin rights
 - [ ] App launches from Start Menu shortcut
 - [ ] App launches from Desktop shortcut
-- [ ] Deterministic mode: drop a PDF/TXT into watched folder → Review Queue shows proposal within 5 s
+- [ ] Deterministic mode: drop a recognizable PDF/TXT (e.g. an electricity bill) into the watched folder → it is renamed and filed within a few seconds
+- [ ] An unclear document stays in place and appears in the Review Queue
+- [ ] Create a new folder such as `Documents\Electricity Bills` → the next bill goes there without a restart
 - [ ] Proposal has a content-based filename (not the opaque original name)
 - [ ] Approve + Execute moves the file and shows it in History
 - [ ] Undo restores the file to its original path with its original name
 - [ ] Reject leaves the file untouched
 - [ ] Uninstall → `~\.sortsense\` survives → Reinstall → rules/history intact
-- [ ] (If Ollama installed) Dashboard shows "Gemma AI Active" after `ollama pull gemma4:e4b`
-- [ ] (If Ollama not installed) Dashboard shows "Deterministic Mode"
+- [ ] (If AI is turned on and the model is pulled) Dashboard shows "Gemma AI Active"
+- [ ] (Default, AI off) Dashboard shows "Deterministic Mode"
 
 ---
 

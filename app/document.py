@@ -7,7 +7,7 @@ Has no dependency on the watcher, AI, or database layers.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, computed_field
+from pydantic import BaseModel, ConfigDict
 
 
 class NormalizedDocument(BaseModel):
@@ -41,3 +41,6 @@ class NormalizedDocument(BaseModel):
     # Structural metadata
     page_count: int | None  # None for non-paginated formats
     character_count: int
+
+    # Title from the file's own metadata (PDF), when present
+    title: str | None = None

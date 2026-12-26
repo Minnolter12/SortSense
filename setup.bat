@@ -21,21 +21,6 @@ echo 📥 Installing Python dependencies...
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 
-:: 3. Check Ollama
-ollama --version >nul 2>&1
-IF %ERRORLEVEL% NEQ 0 (
-    echo ⚠️ Ollama is not installed.
-    echo Please download and install Ollama from https://ollama.com/download/windows
-    echo Once installed, run this setup script again.
-    exit /b 1
-)
-
-:: 4. Pull Model
-set MODEL_NAME=gemma4:e4b
-echo 🧠 Ensure Ollama is running in your system tray!
-echo 📥 Ensuring the model '%MODEL_NAME%' is pulled (this might take a while if downloading)...
-ollama pull %MODEL_NAME%
-
 echo.
 echo ✅ Setup Complete!
 echo --------------------------------------------------------
@@ -43,4 +28,5 @@ echo To launch the SortSense UI, run:
 echo   .venv\Scripts\activate
 echo   python -m app.gui
 echo --------------------------------------------------------
+echo Optional local AI (not needed for any core feature): see INSTALL.md
 pause

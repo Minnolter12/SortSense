@@ -81,7 +81,7 @@ class TestDestinationResolver:
         )
 
         assert res.priority_tier == 2
-        assert res.target_directory == (base_dir / "NLP_Notes" / "Semester_3").resolve()
+        assert res.target_directory == (base_dir / "NLP_Notes" / "Semester 3").resolve()
 
     def test_priority_3_ai_suggested_category(self, tmp_path, sample_doc, sample_analysis):
         base_dir = tmp_path / "Sorted"

@@ -82,7 +82,7 @@ def get_browser_download_dirs() -> set[Path]:
                                 parts = line.split('"')
                                 if len(parts) >= 4:
                                     # Handle string escapes for paths
-                                    dl_dir = parts[3].encode('utf-8').decode('unicode_escape')
+                                    dl_dir = json.loads(f'"{parts[3]}"')
                                     dirs.add(Path(dl_dir).resolve())
                 except Exception as e:
                     logger.debug("Could not parse Firefox prefs %s: %s", prefs_file, e)

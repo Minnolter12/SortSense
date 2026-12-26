@@ -44,13 +44,12 @@ class TestPackagingLifecycle:
         frozen_path = get_resource_path("assets/icon.ico")
         assert frozen_path == fake_meipass / "assets" / "icon.ico"
 
-    def test_on_closing_protocol_stops_observer_cleanly(self):
+    def test_on_closing_protocol_stops_engine_cleanly(self):
         from app.gui import SortSenseApp
 
         app = SortSenseApp.__new__(SortSenseApp)
         app._is_shutting_down = False
-        mock_observer = MagicMock()
-        app.observer = mock_observer
+        app.engine = MagicMock()
         mock_destroy = MagicMock()
         app.destroy = mock_destroy
 
@@ -58,8 +57,7 @@ class TestPackagingLifecycle:
         app._on_closing()
 
         assert app._is_shutting_down is True
-        mock_observer.stop.assert_called_once()
-        mock_observer.join.assert_called_once_with(timeout=1.0)
+        app.engine.stop.assert_called_once_with(timeout=1.0)
         mock_destroy.assert_called_once()
 
     def test_first_run_marker_creation(self, tmp_path):
@@ -71,69 +69,6 @@ class TestPackagingLifecycle:
 
         assert marker.exists()
         assert "first run completed" in marker.read_text(encoding="utf-8")
-
-    def test_low_confidence_document_routed_to_review_despite_rule_match(self, tmp_path):
-        from app.gui import SortSenseApp
-        from app.events import FileEvent
-        from app.document import NormalizedDocument
-        from app.analysis_models import DocumentAnalysis
-        from app.intent.models import OrganizationRule, RuleCondition, RuleDestination
-        from datetime import datetime
-
-        app = SortSenseApp.__new__(SortSenseApp)
-        app.rule_manager = MagicMock()
-        app.rule_matcher = MagicMock()
-        app.destination_resolver = MagicMock()
-        app.safe_executor = MagicMock()
-        app.executor = MagicMock()
-        app.after = MagicMock()
-
-        # Create low-confidence analysis
-        doc_file = tmp_path / "ambiguous_file.pdf"
-        doc_file.write_text("dummy", encoding="utf-8")
-        event = FileEvent(event_type="created", path=doc_file, file_name="ambiguous_file.pdf", timestamp=datetime.now())
-
-        rule = OrganizationRule(
-            rule_name="Ambiguous Rule",
-            conditions=RuleCondition(keywords=["ambiguous"], min_confidence=0.0),
-            destination=RuleDestination(root=str(tmp_path / "Ambiguous"))
-        )
-        app.rule_manager.get_all_rules.return_value = [rule]
-
-        match_mock = MagicMock()
-        match_mock.matched_rule = rule
-        match_mock.is_conflict = False
-        app.rule_matcher.match.return_value = match_mock
-
-        resolved_mock = MagicMock()
-        resolved_mock.target_directory = tmp_path / "Ambiguous"
-        resolved_mock.target_filename = "ambiguous_file.pdf"
-        app.destination_resolver.resolve.return_value = resolved_mock
-
-        # Run pipeline with mocked ingestion & analysis having low confidence (0.45 < 0.70 threshold)
-        low_conf_analysis = DocumentAnalysis(
-            document_type="Document",
-            category="Ambiguous",
-            new_filename="ambiguous_file.pdf",
-            summary="Low confidence summary",
-            confidence=0.45,
-            suggested_action="Review"
-        )
-        app._inflight = set()
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr("app.pipeline.safe_analyze_document", lambda d: low_conf_analysis)
-            mp.setattr("app.pipeline.wait_until_stable", lambda *a, **k: True)
-            app._run_pipeline(event)
-
-        # Nothing may move: the file becomes a PROPOSAL flagged for review, never execute_move.
-        app.safe_executor.execute_move.assert_not_called()
-        app.executor.execute_move.assert_not_called()
-        assert doc_file.exists()
-        proposal_calls = [c for c in app.after.call_args_list if c[0][1] == app._on_proposal]
-        assert proposal_calls, "Low-confidence document did not produce a proposal"
-        proposal = proposal_calls[0][0][3]
-        assert proposal.needs_review is True
-        assert proposal.status == "pending"
 
     def test_smoke_test_does_not_modify_user_home_sortsense(self, tmp_path, monkeypatch):
         from sortsense import run_smoke_test

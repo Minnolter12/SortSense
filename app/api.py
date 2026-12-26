@@ -1,5 +1,5 @@
 """
-FileMind FastAPI layer.
+SortSense FastAPI layer.
 
 Exposes the complete processing pipeline as a lightweight REST API.
 
@@ -11,7 +11,7 @@ The endpoint orchestrates the existing pipeline:
     uploaded file
     → temporary storage
     → ingestion (NormalizedDocument)
-    → Gemma analysis (DocumentAnalysis)
+    → offline analysis (DocumentAnalysis)
     → deterministic validation (ValidationResult)
     → organization decision (OrganizationDecision)
     → JSON response
@@ -31,7 +31,7 @@ from fastapi import FastAPI, File, HTTPException, UploadFile, status
 from fastapi.responses import JSONResponse
 
 from app.analysis_models import DocumentAnalysis
-from app.analyzer import AnalysisParseError, OllamaUnavailableError, analyze_document
+from app.analyzer import safe_analyze_document
 from app.ingestion import ingest_file
 from app.organizer import decide
 from app.validation import validate_analysis
@@ -50,8 +50,8 @@ _MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # 20 MB
 # ---------------------------------------------------------------------------
 
 app = FastAPI(
-    title="FileMind",
-    description="Privacy-first local AI file intelligence API.",
+    title="SortSense",
+    description="Privacy-first local file intelligence API.",
     version="0.1.0",
 )
 
@@ -133,7 +133,7 @@ async def analyze(file: UploadFile = File(...)) -> JSONResponse:
     Upload a PDF, TXT, or MD file and receive a structured analysis.
 
     The full pipeline runs synchronously:
-    ingestion → Gemma analysis → validation → organization decision.
+    ingestion → analysis → validation → organization decision.
 
     Files are written to a temporary directory and cleaned up on completion.
     No files are moved or deleted outside of the temp directory.
@@ -168,27 +168,14 @@ async def analyze(file: UploadFile = File(...)) -> JSONResponse:
                 detail=f"Document ingestion failed: {document.extraction_status}.",
             )
 
-        # 2. Analyse
-        try:
-            analysis = analyze_document(document)
-        except OllamaUnavailableError as exc:
-            logger.error("Ollama unavailable: %s", exc)
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=f"AI service unavailable: {exc}",
-            ) from exc
-        except AnalysisParseError as exc:
-            logger.error("Analysis parse error: %s", exc)
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"AI response could not be parsed: {exc}",
-            ) from exc
+        # 2. Analyse (deterministic; optional AI never makes this fail)
+        analysis = safe_analyze_document(document)
 
         # 3. Validate
         validation = validate_analysis(document, analysis)
 
         # 4. Organize
-        decision = decide(analysis, validation, original_extension=ext)
+        decision = decide(analysis, validation, original_extension=ext, original_name=Path(filename).name)
 
     finally:
         # Always clean up the temp directory
