@@ -10,10 +10,13 @@ Guarantees:
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 
 # Illegal characters in filesystem component names across Windows/POSIX
@@ -97,7 +100,7 @@ class PathValidator:
 
         # Check individual parts for reserved device names
         for part in target_path.parts:
-            stem = Path(part).stem.upper()
+            stem = part.split(".")[0].strip().upper()
             if stem in _WINDOWS_RESERVED_NAMES:
                 issues.append(f"Path contains reserved device name: '{part}'.")
 

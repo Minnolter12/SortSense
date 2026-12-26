@@ -164,7 +164,7 @@ class RuleDestination(BaseModel):
     )
     group_by: list[str] = Field(
         default_factory=list,
-        description="Subfolder grouping hierarchy, e.g. ['subject', 'semester']."
+        description="Subfolder hierarchy, e.g. ['subject', 'semester']. '=Name' is a fixed folder called Name."
     )
 
 
@@ -178,7 +178,8 @@ class OrganizationRule(BaseModel):
     conditions: RuleCondition = Field(default_factory=RuleCondition)
     destination: RuleDestination = Field(default_factory=RuleDestination)
     rename: bool = False
-    rename_pattern: str | None = None
+    rename_pattern: str | None = None      # e.g. "{subject}_{type}_{year}"
+    keep_original_name: bool = False       # "don't rename"; wins over rename
     enabled: bool = True
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     priority: int = 10  # higher number = higher priority
@@ -213,6 +214,7 @@ class OrganizationPlanItem(BaseModel):
     proposed_filename: str
     confidence: float
     explanation: str
+    requires_review: bool = False
     warnings: list[str] = Field(default_factory=list)
     status: PlanItemStatus = PlanItemStatus.PROPOSED
     executed_destination: Path | None = None
@@ -229,6 +231,7 @@ class OrganizationPlan(BaseModel):
     manual_root: Path | None = None
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     items: list[OrganizationPlanItem] = Field(default_factory=list)
+    clarification: str | None = None  # set when the instruction was not understood (and so not applied)
 
     @property
     def total_count(self) -> int:

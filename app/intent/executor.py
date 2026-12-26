@@ -11,13 +11,12 @@ Guarantees:
 
 from __future__ import annotations
 
-import json
+import errno
 import logging
+import os
 import shutil
 import threading
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Sequence
 
 from pydantic import TypeAdapter
 
@@ -29,10 +28,46 @@ from app.intent.models import (
     PlanItemStatus,
 )
 from app.intent.path_validator import PathValidator
+from app.storage import set_aside_corrupt
+from app.naming import clean_filename
 
 logger = logging.getLogger(__name__)
 
 _HISTORY_ADAPTER = TypeAdapter(list[OperationRecord])
+
+
+def move_without_overwrite(src: Path, target_dir: Path, name: str, suffix: str = "") -> Path:
+    """
+    Move *src* to target_dir/name, numbering the name when it is taken.
+
+    The target name is claimed atomically before the move, so two files arriving at
+    once, or a file created in between, can never overwrite one another.
+    """
+    stem, ext = Path(name).stem, Path(name).suffix
+    counter = 0
+    while True:
+        target = target_dir / (name if counter == 0 else f"{stem}{suffix}_{counter}{ext}")
+        try:
+            os.close(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            break
+        except FileExistsError:
+            counter += 1
+    try:
+        try:
+            os.replace(src, target)
+        except OSError as exc:
+            if exc.errno != errno.EXDEV:
+                raise
+            # Different drive: copy fully, then remove the original
+            shutil.copy2(src, target)
+            if target.stat().st_size != src.stat().st_size:
+                raise OSError("copy is incomplete")
+            src.unlink()
+    except BaseException:
+        if src.exists():  # the original is intact, so drop our placeholder or partial copy
+            target.unlink(missing_ok=True)
+        raise
+    return target
 
 
 class HistoryManager:
@@ -61,6 +96,7 @@ class HistoryManager:
                 return list(self._records)
             except Exception as exc:
                 logger.error("Could not load history from %s: %s", self.history_file, exc)
+                set_aside_corrupt(self.history_file)
                 self._records = []
                 return []
 
@@ -124,71 +160,48 @@ class SafeFileExecutor:
         Execute a single approved plan item safely.
         Returns (success, destination_path, error_message).
         """
-        src = item.original_path.resolve()
-        if not src.exists():
-            err = f"Source file does not exist: {src}"
+        record, err = self._execute(item, mode_name)
+        if record is None:
             item.status = PlanItemStatus.FAILED
             item.error_message = err
             return False, None, err
+        item.status = PlanItemStatus.EXECUTED
+        item.executed_destination = Path(record.destination_path)
+        return True, item.executed_destination, None
 
-        # 1. Path Safety Verification
+    def _execute(self, item: OrganizationPlanItem, mode_name: str) -> tuple[OperationRecord | None, str | None]:
+        # Resolve the folder but not the file itself: following a link would move its target
+        src = item.original_path.parent.resolve() / item.original_path.name
+        if src.is_symlink():
+            return None, f"Refusing to move a symbolic link: {src}"
+        if not src.exists():
+            return None, f"Source file does not exist: {src}"
+        if not src.is_file():
+            return None, f"Not a regular file: {src}"
+
         val = PathValidator.validate_destination_path(item.proposed_destination)
         if not val.valid:
-            err = f"Unsafe destination path: {'; '.join(val.issues)}"
-            item.status = PlanItemStatus.FAILED
-            item.error_message = err
-            return False, None, err
-
+            return None, f"Unsafe destination path: {'; '.join(val.issues)}"
         target_dir = val.resolved_path
 
-        # 2. Ensure target directory exists safely
+        # An unchanged name is already legal here; anything else is cleaned and keeps its extension
+        name = src.name if item.proposed_filename == src.name else clean_filename(item.proposed_filename, src.name)
+        if target_dir == src.parent and name == src.name:
+            return None, f"'{name}' is already in {target_dir}"
+
         try:
             target_dir.mkdir(parents=True, exist_ok=True)
         except Exception as exc:
-            err = f"Could not create target directory '{target_dir}': {exc}"
-            item.status = PlanItemStatus.FAILED
-            item.error_message = err
-            return False, None, err
+            return None, f"Could not create target directory '{target_dir}': {exc}"
 
-        # 3. Collision-safe filename resolution
-        clean_filename = PathValidator.sanitize_component_name(item.proposed_filename, fallback=src.name)
-        stem = Path(clean_filename).stem
-        ext = Path(clean_filename).suffix
-
-        target_file = target_dir / clean_filename
-        counter = 1
-        while target_file.exists():
-            target_file = target_dir / f"{stem}_{counter}{ext}"
-            counter += 1
-
-        # 4. Safe move across volumes
         try:
-            shutil.move(str(src), str(target_file))
-            logger.info("Moved %s -> %s", src, target_file)
+            target_file = move_without_overwrite(src, target_dir, name)
         except Exception as exc:
             err = f"Filesystem move failed: {exc}"
             logger.error(err)
-            item.status = PlanItemStatus.FAILED
-            item.error_message = err
+            self._record_failure(item, src, target_dir / name, mode_name, err)
+            return None, err
 
-            # Record failed operation
-            self.history.record_operation(
-                OperationRecord(
-                    original_path=str(src),
-                    destination_path=str(target_file),
-                    status="failed",
-                    rule_id=item.matched_rule_id,
-                    rule_name=item.matched_rule_name,
-                    mode=mode_name,
-                    can_undo=False,
-                    error_message=err,
-                )
-            )
-            return False, None, err
-
-        # 5. Success record
-        item.status = PlanItemStatus.EXECUTED
-        item.executed_destination = target_file
         record = OperationRecord(
             original_path=str(src),
             destination_path=str(target_file),
@@ -198,9 +211,23 @@ class SafeFileExecutor:
             mode=mode_name,
             can_undo=True,
         )
-        self.history.record_operation(record)
+        try:
+            self.history.record_operation(record)
+        except Exception as exc:
+            # A move that cannot be undone must not stand
+            restored = move_without_overwrite(target_file, src.parent, src.name)
+            return None, f"Could not save history, so the file was put back at '{restored}': {exc}"
+        logger.info("Moved %s -> %s", src, target_file)
+        return record, None
 
-        return True, target_file, None
+    def _record_failure(self, item, src: Path, target: Path, mode_name: str, err: str) -> None:
+        try:
+            self.history.record_operation(OperationRecord(
+                original_path=str(src), destination_path=str(target), status="failed",
+                rule_id=item.matched_rule_id, rule_name=item.matched_rule_name,
+                mode=mode_name, can_undo=False, error_message=err))
+        except Exception as exc:
+            logger.error("Could not record failed operation: %s", exc)
 
     def execute_move(
         self,
@@ -213,27 +240,22 @@ class SafeFileExecutor:
         """
         Directly execute a collision-safe move for a single file and record history.
         """
-        rule_id = getattr(rule, "id", None) if rule else None
-        rule_name = getattr(rule, "rule_name", None) if rule else None
-
         item = OrganizationPlanItem(
             original_path=source_path,
             original_filename=source_path.name,
             detected_document_type="Manual",
             proposed_destination=destination_dir,
             proposed_filename=destination_filename,
-            matched_rule_id=rule_id,
-            matched_rule_name=rule_name,
+            matched_rule_id=getattr(rule, "id", None),
+            matched_rule_name=getattr(rule, "rule_name", None),
             confidence=1.0,
-            explanation=f"Executed move to '{destination_dir.name}'",
+            explanation=f"Executed move to '{Path(destination_dir).name}'",
             status=PlanItemStatus.APPROVED,
         )
-        success, dest_path, err = self.execute_plan_item(item, mode_name=mode_name)
-        if not success or dest_path is None:
+        record, err = self._execute(item, mode_name)
+        if record is None:
             raise RuntimeError(err or "Failed to move file safely")
-
-        records = self.history.get_history()
-        return records[0]
+        return record
 
     def execute_plan(
         self,
@@ -241,16 +263,17 @@ class SafeFileExecutor:
         only_approved: bool = True,
     ) -> tuple[int, int, list[str]]:
         """
-        Execute items in an OrganizationPlan.
+        Execute items in an OrganizationPlan: the approved ones, or with
+        only_approved=False every item that was not rejected or already executed.
         Returns (success_count, fail_count, list_of_errors).
         """
         success_count = 0
         fail_count = 0
         errors: list[str] = []
+        done = (PlanItemStatus.REJECTED, PlanItemStatus.EXECUTED, PlanItemStatus.UNDONE)
 
         for item in plan.items:
-            # If only_approved is True, skip items that were rejected
-            if only_approved and item.status == PlanItemStatus.REJECTED:
+            if item.status in done or (only_approved and item.status != PlanItemStatus.APPROVED):
                 continue
 
             success, dest, err = self.execute_plan_item(item, mode_name=plan.mode.value)
@@ -286,18 +309,8 @@ class SafeFileExecutor:
         except Exception as exc:
             return False, f"Could not restore original parent directory '{orig_path.parent}': {exc}"
 
-        # If original path already occupied, assign safe disambiguation
-        restore_target = orig_path
-        if restore_target.exists():
-            stem = orig_path.stem
-            ext = orig_path.suffix
-            counter = 1
-            while restore_target.exists():
-                restore_target = orig_path.parent / f"{stem}_restored_{counter}{ext}"
-                counter += 1
-
         try:
-            shutil.move(str(current_path), str(restore_target))
+            restore_target = move_without_overwrite(current_path, orig_path.parent, orig_path.name, "_restored")
             logger.info("Undone: %s -> %s", current_path, restore_target)
         except Exception as exc:
             return False, f"Failed to restore file to original path: {exc}"
@@ -315,6 +328,9 @@ class SafeFileExecutor:
             can_undo=False,
             error_message="Reversed by user",
         )
-        self.history.update_record(updated)
+        try:
+            self.history.update_record(updated)
+        except Exception as exc:
+            logger.error("File restored, but history could not be saved: %s", exc)
 
         return True, f"Successfully restored to '{restore_target}'."

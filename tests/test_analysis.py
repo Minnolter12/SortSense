@@ -224,9 +224,8 @@ class TestAnalyzeDocument:
                 analyze_document(sample_document)
 
     def test_ollama_response_error_raises_unavailable(self, sample_document: NormalizedDocument):
-        import ollama as _ollama
         with patch("app.analyzer._make_client") as mock_client_factory:
-            mock_client_factory.return_value.chat.side_effect = _ollama.ResponseError("model not found")
+            mock_client_factory.return_value.chat.side_effect = RuntimeError("model not found")
             with pytest.raises(OllamaUnavailableError):
                 analyze_document(sample_document)
 

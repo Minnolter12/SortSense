@@ -59,7 +59,6 @@ class OrganizationPlanner:
         self.destination_resolver = destination_resolver or DestinationResolver()
         self.instruction_parser = instruction_parser or InstructionParser(self.academic_config)
 
-        # Allow injecting custom analyzer function for testing without live Ollama
         if analyzer_func is not None:
             self._analyzer_func = analyzer_func
         else:
@@ -90,7 +89,10 @@ class OrganizationPlanner:
         # If instruction string provided and no rule_override, parse instruction into temporary active rule
         active_adhoc_rule = rule_override
         if instruction.strip() and active_adhoc_rule is None:
-            parsed_rule, clarification = self.instruction_parser.parse(instruction)
+            parsed_rule, clarification = self.instruction_parser.parse(
+                instruction, default_destination=str(manual_root) if manual_root else None)
+            if clarification:
+                plan.clarification = clarification
             if parsed_rule:
                 # Set highest priority for user's explicit current instruction
                 parsed_rule.priority = 100
@@ -143,11 +145,10 @@ class OrganizationPlanner:
         if doc.extraction_status not in ("ok", "empty"):
             warnings.append(f"Text extraction issue: {doc.extraction_status}")
 
-        # 2. Document Analysis (Ollama when available, deterministic evidence-based otherwise)
+        # 2. Document Analysis
         analysis: DocumentAnalysis
         if mode == OrganizationMode.MANUAL_DESTINATION:
-            # Mode B is completely independent of AI; run quick deterministic analysis for metadata
-            # but never add warnings if AI/Ollama is offline
+            # Mode B only needs metadata; the user has already chosen the folder
             try:
                 analysis = self._analyzer_func(doc)
             except Exception:
@@ -160,7 +161,7 @@ class OrganizationPlanner:
                 logger.warning("Analyzer error for %s: %s", path, exc)
                 from app.analyzer import deterministic_analyze_document
                 analysis = deterministic_analyze_document(doc)
-                warnings.append(f"AI service unavailable; evaluated using deterministic engine.")
+                warnings.append("Analysis failed; evaluated using the deterministic engine.")
 
         # 3. Deterministic Validation
         validation = validate_analysis(doc, analysis)
@@ -173,6 +174,8 @@ class OrganizationPlanner:
 
         if match_result.is_conflict:
             warnings.append(match_result.explanation)
+        elif matched_rule and not match_result.certain:
+            warnings.append("The rule matched on a weak classification; please double-check.")
 
         # 5. Destination Resolution
         resolved = self.destination_resolver.resolve(
@@ -216,6 +219,7 @@ class OrganizationPlanner:
             proposed_filename=resolved.target_filename,
             confidence=item_confidence,
             explanation=explanation.strip(),
+            requires_review=resolved.requires_review or match_result.is_conflict or not match_result.certain,
             warnings=warnings,
             status=PlanItemStatus.PROPOSED,
         )

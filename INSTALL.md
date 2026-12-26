@@ -18,9 +18,9 @@
 
 1. SortSense opens the Dashboard. If running for the first time, a welcome dialog appears.
 2. Go to **Settings** → set your watch folder (default: `Downloads`).
-3. Set your sorted output folder (default: `Documents\SortSense-Sorted`).
-4. Click **Save**.
-5. Drop or save a file in the watched folder — it appears in the **Review Queue** within a few seconds.
+3. Set your sorted output folder (default: `Documents\Sorted`).
+4. Click **Save Settings**. Your choices are kept for the next launch.
+5. Drop or save a file in the watched folder. Recognized documents are renamed and filed within a few seconds; unclear ones appear in the **Review Queue**.
 
 ---
 
@@ -30,10 +30,13 @@ All user data lives in `%USERPROFILE%\.sortsense\`:
 
 ```
 ~\.sortsense\
-  config.json      — watched dirs, output dir, Ollama settings
+  settings.json    — your choices on the Settings page
   rules.json       — your saved organization rules
   history.json     — move history (for Undo)
-  first_run        — marker file (delete to re-trigger welcome dialog)
+  state.json       — files waiting for review
+  sortsense.log    — diagnostic log; stays on this computer
+  tessdata\        — optional: extra languages for reading scans (create it yourself)
+  .first_run_completed — marker file (delete to see the welcome dialog again)
 ```
 
 **Uninstalling does NOT delete this folder.** Your rules and history survive uninstall/reinstall.
@@ -42,23 +45,22 @@ All user data lives in `%USERPROFILE%\.sortsense\`:
 
 ## Enable Optional AI (Ollama + Gemma)
 
-> **SortSense works fully offline without this.** Only do this if you want AI-powered suggestions.
+> **SortSense works fully without this, and AI is off by default.** Gemma is only a second opinion for documents the offline engine is unsure about.
 
 ```powershell
-# 1. Download and install Ollama
-#    https://ollama.com/download/windows  (~80 MB installer)
+# 1. Install Ollama: https://ollama.com/download/windows
 
-# 2. Pull the Gemma model (~6.6 GB — only needed once)
+# 2. Pull the Gemma model (several GB, only needed once)
 ollama pull gemma4:e4b
-
-# 3. (optional) verify it works
-ollama run gemma4:e4b "Hello"
-
-# 4. Restart SortSense — it detects Ollama automatically
-#    Dashboard badge changes to "Gemma AI Active"
 ```
 
-To stop using Ollama: just stop/uninstall Ollama. SortSense falls back to deterministic mode.
+3. In SortSense, open **Settings**, turn on the AI switch and click **Save Settings**.
+
+Turn the switch off to stop using it.
+
+## Read Scans in Other Languages
+
+SortSense reads English scans out of the box. For another language, download its file from [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) (for example `hin.traineddata` for Hindi), create the folder `%USERPROFILE%\.sortsense\tessdata`, and put it there together with `eng.traineddata` from the same page.
 
 ---
 
@@ -69,14 +71,19 @@ For each test machine, verify:
 - [ ] Installer runs without admin rights
 - [ ] App launches from Start Menu shortcut
 - [ ] App launches from Desktop shortcut
-- [ ] Deterministic mode: drop a PDF/TXT into watched folder → Review Queue shows proposal within 5 s
+- [ ] Deterministic mode: drop a recognizable PDF/TXT (e.g. an electricity bill) into the watched folder → it is renamed and filed within a few seconds
+- [ ] An unclear document stays in place and appears in the Review Queue
+- [ ] Create a new folder such as `Documents\Electricity Bills` → the next bill goes there without a restart
 - [ ] Proposal has a content-based filename (not the opaque original name)
 - [ ] Approve + Execute moves the file and shows it in History
 - [ ] Undo restores the file to its original path with its original name
 - [ ] Reject leaves the file untouched
+- [ ] A Word file, a scanned PDF and a photo of a bill are each renamed and filed
+- [ ] Change the sorted folder in Settings, restart → the choice is kept
+- [ ] Leave a file in the Review Queue, restart → it is still there
 - [ ] Uninstall → `~\.sortsense\` survives → Reinstall → rules/history intact
-- [ ] (If Ollama installed) Dashboard shows "Gemma AI Active" after `ollama pull gemma4:e4b`
-- [ ] (If Ollama not installed) Dashboard shows "Deterministic Mode"
+- [ ] (If AI is turned on and the model is pulled) Dashboard shows "Gemma AI Active"
+- [ ] (Default, AI off) Dashboard shows "Deterministic Mode"
 
 ---
 

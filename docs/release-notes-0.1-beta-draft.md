@@ -86,7 +86,7 @@ ollama pull gemma4:e4b
 
 ## What's New Since Last Release
 
-This is the first public pre-release. The complete change log is in [FIXES.md](FIXES.md).
+This is the first public pre-release. The complete change log is in [regression-fix-log.md](regression-fix-log.md).
 
 **Key additions:**
 - Approval-first workflow (`app/proposals.py`) — nothing moves without your click

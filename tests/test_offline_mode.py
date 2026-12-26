@@ -153,7 +153,6 @@ class TestUninstalledOllamaScenario:
     def test_safe_analyze_when_ollama_uninstalled(self, monkeypatch):
         """Simulate environment where 'ollama' package is not installed."""
         monkeypatch.setattr("app.analyzer.OLLAMA_INSTALLED", False)
-        monkeypatch.setattr("app.analyzer.ollama", None)
 
         doc = make_doc(
             file_name="python_assignment_1.txt",
@@ -166,7 +165,6 @@ class TestUninstalledOllamaScenario:
 
     def test_planner_works_when_ollama_uninstalled(self, tmp_path, monkeypatch):
         monkeypatch.setattr("app.analyzer.OLLAMA_INSTALLED", False)
-        monkeypatch.setattr("app.analyzer.ollama", None)
 
         test_file = tmp_path / "Midterm_Exam_Paper.txt"
         test_file.write_text("Midterm Examination Question Paper for Mathematics 2026")
@@ -204,6 +202,8 @@ class TestInstalledButOfflineOllamaScenario:
         # Un-mock is_available to test the actual method logic
         from app.analyzer import OllamaServiceManager as OSM
         monkeypatch.undo()
+        monkeypatch.setattr("app.config.settings.enable_ai", True)
+        monkeypatch.setattr("app.analyzer.OLLAMA_INSTALLED", True)
 
         OSM.reset()
         mock_urlopen = MagicMock(side_effect=Exception("Connection refused"))
@@ -212,6 +212,7 @@ class TestInstalledButOfflineOllamaScenario:
             # First check attempts connection and marks offline
             assert OSM.is_available() is False
             first_call_count = mock_urlopen.call_count
+            assert first_call_count == 1
 
             # Multiple subsequent checks within cooldown return False without new network calls
             for _ in range(10):
@@ -226,6 +227,7 @@ class TestInstalledButOfflineOllamaScenario:
         from io import BytesIO
 
         monkeypatch.undo()
+        monkeypatch.setattr("app.analyzer.OLLAMA_INSTALLED", True)
         OSM.reset()
 
         # Mock /api/tags returning gemma4:e4b
@@ -247,6 +249,7 @@ class TestInstalledButOfflineOllamaScenario:
         import json
 
         monkeypatch.undo()
+        monkeypatch.setattr("app.analyzer.OLLAMA_INSTALLED", True)
         OSM.reset()
 
         # Mock /api/tags returning other models, but NOT gemma4:e4b
@@ -342,7 +345,6 @@ class TestInstructionParserTransparency:
 class TestEndToEndOfflineWorkflow:
     def test_full_offline_workflow_plan_execute_undo(self, tmp_path, monkeypatch):
         monkeypatch.setattr("app.analyzer.OLLAMA_INSTALLED", False)
-        monkeypatch.setattr("app.analyzer.ollama", None)
 
         downloads = tmp_path / "Downloads"
         downloads.mkdir()

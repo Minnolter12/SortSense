@@ -41,6 +41,10 @@ class DocumentAnalysis(BaseModel):
         default=None,
         description="Specific academic subject or business topic, if identifiable (e.g. 'Operating Systems', 'Mathematics', 'NLP')."
     )
+    organization: str | None = Field(
+        default=None,
+        description="Company or institution that issued the document, if stated (e.g. 'Acme Labs')."
+    )
     academic_year: str | None = Field(
         default=None,
         description="Academic year or calendar year associated with the document if applicable (e.g. '2026', '2025-2026')."

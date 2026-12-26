@@ -1,5 +1,5 @@
 """
-FileMind file event model.
+SortSense file event model.
 
 A lightweight, immutable record emitted by the watcher whenever a relevant
 file-system event is detected.  Intentionally has no dependency on the AI

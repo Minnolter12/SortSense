@@ -5,6 +5,7 @@ Packages SortSense as a standalone Windows One-Folder desktop application.
 Excludes extraneous global packages (torch, pandas, scipy, etc.) to keep build fast and lean.
 """
 
+import importlib.util
 import sys
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
@@ -18,28 +19,29 @@ ctk_datas = collect_data_files('customtkinter')
 extra_datas = [
     ('assets', 'assets'),
     ('LICENSE', '.'),
+    ('THIRD_PARTY_NOTICES.md', '.'),
     ('README.md', '.'),
-] + ctk_datas
+] + ctk_datas + collect_data_files('pypdfium2_raw') + collect_data_files('pypdfium2')
 
 # Hidden imports to ensure dynamic modules are discovered
 hidden_imports = (
     collect_submodules('customtkinter')
     + collect_submodules('watchdog')
     + collect_submodules('app.intent')
-    + collect_submodules('ollama')
     + [
-        'ollama',
-        'httpx',
-        'httpcore',
         'pypdf',
-        'pymupdf',
-        'fitz',
+        'pypdfium2',
+        'tesserocr',
         'PIL',
         'pydantic',
         'pydantic_core',
         'watchdog.observers.read_directory_changes',
     ]
 )
+
+# Optional AI client: bundled only when it was installed (pip install -r requirements-ai.txt)
+if importlib.util.find_spec('ollama') is not None:
+    hidden_imports += collect_submodules('ollama') + ['httpx', 'httpcore']
 
 # Exclude unnecessary dev/server/ML dependencies from global environment
 excludes = [

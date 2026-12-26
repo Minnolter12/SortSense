@@ -1,1 +1,3 @@
-# FileMind — privacy-first local AI file intelligence system
+"""SortSense: privacy-first offline file organizer."""
+
+__version__ = "1.1.0"

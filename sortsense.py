@@ -35,6 +35,18 @@ def run_smoke_test() -> int:
     import tempfile
     import shutil
     from pathlib import Path
+    from app.config import settings
+
+    # Nothing of the user's may be touched: no real rules, downloads or folders
+    temp_dir = Path(tempfile.mkdtemp(prefix="sortsense_smoketest_")).resolve()
+    (temp_dir / "watched").mkdir()
+    os.environ["SORTSENSE_WATCHED_DIR"] = str(temp_dir / "watched")
+    os.environ["SORTSENSE_FOLDER_ROOTS"] = str(temp_dir / "sorted")
+    settings.sorted_base_dir = temp_dir / "sorted"
+    settings.rules_file = temp_dir / "rules.json"
+    settings.history_file = temp_dir / "history.json"
+    settings.state_file = temp_dir / "state.json"
+
     from app.analyzer import safe_analyze_document
     from app.gui import SortSenseApp
     from app.ingestion import ingest_file
@@ -44,7 +56,6 @@ def run_smoke_test() -> int:
     app = SortSenseApp()
     app.update()
 
-    temp_dir = Path(tempfile.mkdtemp(prefix="sortsense_smoketest_"))
     try:
         src_dir = temp_dir / "incoming"
         dst_dir = temp_dir / "organized"
@@ -109,10 +120,15 @@ def run_smoke_test() -> int:
         assert not (dst_dir / "Invoices" / "tax_invoice_2026.txt").exists(), "Destination file still present after undo"
         print("[SMOKE TEST] History recorded and undo succeeded. File restored.")
 
-        # 7. Clean up rule from storage
+        # 7. The language file for scans must be part of the package
+        from app.resources import get_resource_path
+        assert get_resource_path("assets/tessdata/eng.traineddata").is_file(), "Text recognition data is missing"
+        assert ingest_file(get_resource_path("assets/icon.png")).extraction_status == "unsupported"
+
+        # 8. Clean up rule from storage
         app.rule_manager.delete_rule(rule.id)
 
-        # 8. Verify clean shutdown protocol
+        # 9. Verify clean shutdown protocol
         print("[SMOKE TEST] Testing clean shutdown protocol...")
         app._on_closing()
         print("[SMOKE TEST] ALL WORKFLOWS PASSED CLEANLY.")
@@ -125,14 +141,14 @@ def main() -> None:
     """Launch the SortSense desktop application."""
     if len(sys.argv) > 1:
         if sys.argv[1] in ("--version", "-v"):
-            print("SortSense v1.0.0")
+            from app import __version__
+            print(f"SortSense v{__version__}")
             sys.exit(0)
         elif sys.argv[1] == "--smoke-test":
             sys.exit(run_smoke_test())
 
-    from app.gui import SortSenseApp
-    app = SortSenseApp()
-    app.mainloop()
+    from app.gui import run
+    run()
 
 
 if __name__ == "__main__":

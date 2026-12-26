@@ -7,19 +7,18 @@ No Ollama required.
 
 from __future__ import annotations
 
-import io
 import shutil
+import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
 from app.analysis_models import DocumentAnalysis
 from app.api import app, _ALLOWED_EXTENSIONS, _MAX_UPLOAD_BYTES
-from app.analyzer import AnalysisParseError, OllamaUnavailableError
 from app.validation import ValidationResult
+from tests.pdf_factory import make_pdf
 
 # ---------------------------------------------------------------------------
 # Test client fixture
@@ -27,7 +26,7 @@ from app.validation import ValidationResult
 
 @pytest.fixture()
 def client() -> TestClient:
-    return TestClient(app, raise_server_exceptions=False)
+    return TestClient(app, base_url="http://localhost", raise_server_exceptions=False)
 
 
 # ---------------------------------------------------------------------------
@@ -72,15 +71,10 @@ def _md_upload(content: str = "# Notes\n\nSome notes.", filename: str = "notes.m
 
 
 def _pdf_upload(filename: str = "report.pdf") -> tuple:
-    """Generate a minimal real PDF in memory."""
-    buf = io.BytesIO()
-    doc = pymupdf.open()
-    page = doc.new_page()
-    page.insert_text((72, 72), _SOURCE_TEXT)
-    doc.save(buf)
-    doc.close()
-    buf.seek(0)
-    return ("file", (filename, buf.read(), "application/pdf"))
+    """Generate a minimal real PDF."""
+    with tempfile.TemporaryDirectory() as folder:
+        content = make_pdf(Path(folder) / "a.pdf", _SOURCE_TEXT).read_bytes()
+    return ("file", (filename, content, "application/pdf"))
 
 
 # ---------------------------------------------------------------------------
@@ -101,25 +95,25 @@ class TestHealthEndpoint:
 
 class TestAnalyzeTxt:
     @patch("app.api.validate_analysis", return_value=_VALID_VALIDATION)
-    @patch("app.api.analyze_document", return_value=_VALID_ANALYSIS)
+    @patch("app.api.safe_analyze_document", return_value=_VALID_ANALYSIS)
     def test_returns_200(self, mock_analyze, mock_validate, client: TestClient):
         assert client.post("/analyze", files=[_txt_upload()]).status_code == 200
 
     @patch("app.api.validate_analysis", return_value=_VALID_VALIDATION)
-    @patch("app.api.analyze_document", return_value=_VALID_ANALYSIS)
+    @patch("app.api.safe_analyze_document", return_value=_VALID_ANALYSIS)
     def test_response_has_all_top_level_keys(self, mock_analyze, mock_validate, client: TestClient):
         body = client.post("/analyze", files=[_txt_upload()]).json()
         for key in ("file", "analysis", "validation", "organization"):
             assert key in body, f"Missing top-level key: {key}"
 
     @patch("app.api.validate_analysis", return_value=_VALID_VALIDATION)
-    @patch("app.api.analyze_document", return_value=_VALID_ANALYSIS)
+    @patch("app.api.safe_analyze_document", return_value=_VALID_ANALYSIS)
     def test_file_name_in_response(self, mock_analyze, mock_validate, client: TestClient):
         body = client.post("/analyze", files=[_txt_upload(filename="my_doc.txt")]).json()
         assert body["file"]["name"] == "my_doc.txt"
 
     @patch("app.api.validate_analysis", return_value=_VALID_VALIDATION)
-    @patch("app.api.analyze_document", return_value=_VALID_ANALYSIS)
+    @patch("app.api.safe_analyze_document", return_value=_VALID_ANALYSIS)
     def test_analysis_fields_present(self, mock_analyze, mock_validate, client: TestClient):
         body = client.post("/analyze", files=[_txt_upload()]).json()
         analysis = body["analysis"]
@@ -128,7 +122,7 @@ class TestAnalyzeTxt:
             assert key in analysis, f"Missing analysis field: {key}"
 
     @patch("app.api.validate_analysis", return_value=_VALID_VALIDATION)
-    @patch("app.api.analyze_document", return_value=_VALID_ANALYSIS)
+    @patch("app.api.safe_analyze_document", return_value=_VALID_ANALYSIS)
     def test_analysis_no_legacy_fields(self, mock_analyze, mock_validate, client: TestClient):
         """Verify the old entities/facts/evidence_quality fields are gone."""
         body = client.post("/analyze", files=[_txt_upload()]).json()
@@ -138,26 +132,26 @@ class TestAnalyzeTxt:
         assert "evidence_quality" not in analysis
 
     @patch("app.api.validate_analysis", return_value=_VALID_VALIDATION)
-    @patch("app.api.analyze_document", return_value=_VALID_ANALYSIS)
+    @patch("app.api.safe_analyze_document", return_value=_VALID_ANALYSIS)
     def test_analysis_category_value(self, mock_analyze, mock_validate, client: TestClient):
         body = client.post("/analyze", files=[_txt_upload()]).json()
         assert body["analysis"]["category"] == "Finance"
 
     @patch("app.api.validate_analysis", return_value=_VALID_VALIDATION)
-    @patch("app.api.analyze_document", return_value=_VALID_ANALYSIS)
+    @patch("app.api.safe_analyze_document", return_value=_VALID_ANALYSIS)
     def test_analysis_new_filename_value(self, mock_analyze, mock_validate, client: TestClient):
         body = client.post("/analyze", files=[_txt_upload()]).json()
         assert body["analysis"]["new_filename"] == "Acme_Invoice_INV-2024-001.txt"
 
     @patch("app.api.validate_analysis", return_value=_VALID_VALIDATION)
-    @patch("app.api.analyze_document", return_value=_VALID_ANALYSIS)
+    @patch("app.api.safe_analyze_document", return_value=_VALID_ANALYSIS)
     def test_validation_fields_present(self, mock_analyze, mock_validate, client: TestClient):
         body = client.post("/analyze", files=[_txt_upload()]).json()
         assert "valid" in body["validation"]
         assert "errors" in body["validation"]
 
     @patch("app.api.validate_analysis", return_value=_VALID_VALIDATION)
-    @patch("app.api.analyze_document", return_value=_VALID_ANALYSIS)
+    @patch("app.api.safe_analyze_document", return_value=_VALID_ANALYSIS)
     def test_organization_fields_present(self, mock_analyze, mock_validate, client: TestClient):
         body = client.post("/analyze", files=[_txt_upload()]).json()
         org = body["organization"]
@@ -172,12 +166,12 @@ class TestAnalyzeTxt:
 
 class TestAnalyzePdf:
     @patch("app.api.validate_analysis", return_value=_VALID_VALIDATION)
-    @patch("app.api.analyze_document", return_value=_VALID_ANALYSIS)
+    @patch("app.api.safe_analyze_document", return_value=_VALID_ANALYSIS)
     def test_pdf_returns_200(self, mock_analyze, mock_validate, client: TestClient):
         assert client.post("/analyze", files=[_pdf_upload()]).status_code == 200
 
     @patch("app.api.validate_analysis", return_value=_VALID_VALIDATION)
-    @patch("app.api.analyze_document", return_value=_VALID_ANALYSIS)
+    @patch("app.api.safe_analyze_document", return_value=_VALID_ANALYSIS)
     def test_pdf_extension_in_response(self, mock_analyze, mock_validate, client: TestClient):
         body = client.post("/analyze", files=[_pdf_upload()]).json()
         assert body["file"]["extension"] == "pdf"
@@ -189,12 +183,12 @@ class TestAnalyzePdf:
 
 class TestAnalyzeMd:
     @patch("app.api.validate_analysis", return_value=_VALID_VALIDATION)
-    @patch("app.api.analyze_document", return_value=_VALID_ANALYSIS)
+    @patch("app.api.safe_analyze_document", return_value=_VALID_ANALYSIS)
     def test_md_returns_200(self, mock_analyze, mock_validate, client: TestClient):
         assert client.post("/analyze", files=[_md_upload()]).status_code == 200
 
     @patch("app.api.validate_analysis", return_value=_VALID_VALIDATION)
-    @patch("app.api.analyze_document", return_value=_VALID_ANALYSIS)
+    @patch("app.api.safe_analyze_document", return_value=_VALID_ANALYSIS)
     def test_md_extension_in_response(self, mock_analyze, mock_validate, client: TestClient):
         body = client.post("/analyze", files=[_md_upload()]).json()
         assert body["file"]["extension"] == "md"
@@ -222,14 +216,14 @@ class TestUnsupportedFile:
     def test_415_detail_mentions_extension(self, client: TestClient):
         body = client.post(
             "/analyze",
-            files=[("file", ("file.docx", b"data", "application/msword"))],
+            files=[("file", ("file.rar", b"data", "application/vnd.rar"))],
         ).json()
-        assert "docx" in body["detail"].lower() or "unsupported" in body["detail"].lower()
+        assert "rar" in body["detail"].lower() or "unsupported" in body["detail"].lower()
 
     def test_no_internal_path_in_415_response(self, client: TestClient):
         body = client.post(
             "/analyze",
-            files=[("file", ("bad.docx", b"data", "application/msword"))],
+            files=[("file", ("bad.rar", b"data", "application/vnd.rar"))],
         ).json()
         # Must not leak filesystem paths in error details
         assert "C:\\" not in body.get("detail", "")
@@ -253,22 +247,25 @@ class TestMalformedUpload:
 
 
 # ---------------------------------------------------------------------------
-# Analyzer failure → correct HTTP codes
+# No AI installed or running — the endpoint must still work
 # ---------------------------------------------------------------------------
 
-class TestAnalyzerFailure:
-    @patch("app.api.analyze_document", side_effect=OllamaUnavailableError("refused"))
-    def test_ollama_unavailable_returns_503(self, mock_analyze, client: TestClient):
-        assert client.post("/analyze", files=[_txt_upload()]).status_code == 503
+class TestWorksWithoutAI:
+    def test_real_analysis_without_ollama(self, client: TestClient, monkeypatch):
+        monkeypatch.setattr("app.analyzer.OLLAMA_INSTALLED", False)
+        text = "Electricity Bill\nBill Month: September 2026\nUnits consumed: 230\nAmount Payable: Rs 1,840\n"
+        response = client.post("/analyze", files=[_txt_upload(text, "DOC-WA0012.txt")])
+        assert response.status_code == 200
+        body = response.json()
+        assert body["analysis"]["category"] == "Utilities"
+        assert body["organization"]["suggested_filename"] == "Electricity_Bill_September_2026.txt"
+        assert body["organization"]["action"] == "organize"
 
-    @patch("app.api.analyze_document", side_effect=OllamaUnavailableError("refused"))
-    def test_503_detail_mentions_ai(self, mock_analyze, client: TestClient):
-        body = client.post("/analyze", files=[_txt_upload()]).json()
-        assert "unavailable" in body["detail"].lower() or "ai" in body["detail"].lower()
-
-    @patch("app.api.analyze_document", side_effect=AnalysisParseError("bad JSON"))
-    def test_parse_error_returns_502(self, mock_analyze, client: TestClient):
-        assert client.post("/analyze", files=[_txt_upload()]).status_code == 502
+    def test_enabled_but_broken_ai_falls_back(self, client: TestClient, monkeypatch):
+        monkeypatch.setattr("app.analyzer.OllamaServiceManager.is_available", classmethod(lambda cls, timeout=0.5: True))
+        with patch("app.analyzer._make_client", side_effect=ConnectionError("refused")):
+            response = client.post("/analyze", files=[_txt_upload("Some plain text without any evidence.")])
+        assert response.status_code == 200
 
 
 # ---------------------------------------------------------------------------
@@ -277,12 +274,12 @@ class TestAnalyzerFailure:
 
 class TestValidationFailure:
     @patch("app.api.validate_analysis", return_value=_INVALID_VALIDATION)
-    @patch("app.api.analyze_document", return_value=_VALID_ANALYSIS)
+    @patch("app.api.safe_analyze_document", return_value=_VALID_ANALYSIS)
     def test_invalid_validation_still_200(self, mock_analyze, mock_validate, client: TestClient):
         assert client.post("/analyze", files=[_txt_upload()]).status_code == 200
 
     @patch("app.api.validate_analysis", return_value=_INVALID_VALIDATION)
-    @patch("app.api.analyze_document", return_value=_VALID_ANALYSIS)
+    @patch("app.api.safe_analyze_document", return_value=_VALID_ANALYSIS)
     def test_invalid_validation_sets_review(self, mock_analyze, mock_validate, client: TestClient):
         body = client.post("/analyze", files=[_txt_upload()]).json()
         assert body["validation"]["valid"] is False
@@ -290,7 +287,7 @@ class TestValidationFailure:
         assert body["organization"]["requires_review"] is True
 
     @patch("app.api.validate_analysis", return_value=_INVALID_VALIDATION)
-    @patch("app.api.analyze_document", return_value=_VALID_ANALYSIS)
+    @patch("app.api.safe_analyze_document", return_value=_VALID_ANALYSIS)
     def test_validation_errors_in_response(self, mock_analyze, mock_validate, client: TestClient):
         body = client.post("/analyze", files=[_txt_upload()]).json()
         assert len(body["validation"]["errors"]) > 0
@@ -302,25 +299,25 @@ class TestValidationFailure:
 
 class TestOrganizationDecision:
     @patch("app.api.validate_analysis", return_value=_VALID_VALIDATION)
-    @patch("app.api.analyze_document", return_value=_VALID_ANALYSIS)
+    @patch("app.api.safe_analyze_document", return_value=_VALID_ANALYSIS)
     def test_invoice_categorized_correctly(self, mock_analyze, mock_validate, client: TestClient):
         body = client.post("/analyze", files=[_txt_upload()]).json()
         assert body["organization"]["category"] == "invoice"
 
     @patch("app.api.validate_analysis", return_value=_VALID_VALIDATION)
-    @patch("app.api.analyze_document", return_value=_VALID_ANALYSIS)
+    @patch("app.api.safe_analyze_document", return_value=_VALID_ANALYSIS)
     def test_high_confidence_action_is_organize(self, mock_analyze, mock_validate, client: TestClient):
         body = client.post("/analyze", files=[_txt_upload()]).json()
         assert body["organization"]["action"] == "organize"
 
     @patch("app.api.validate_analysis", return_value=_VALID_VALIDATION)
-    @patch("app.api.analyze_document", return_value=_VALID_ANALYSIS)
+    @patch("app.api.safe_analyze_document", return_value=_VALID_ANALYSIS)
     def test_destination_folder_present(self, mock_analyze, mock_validate, client: TestClient):
         body = client.post("/analyze", files=[_txt_upload()]).json()
         assert body["organization"]["destination_folder"].startswith("Documents/")
 
     @patch("app.api.validate_analysis", return_value=_VALID_VALIDATION)
-    @patch("app.api.analyze_document", return_value=_VALID_ANALYSIS)
+    @patch("app.api.safe_analyze_document", return_value=_VALID_ANALYSIS)
     def test_suggested_filename_has_extension(self, mock_analyze, mock_validate, client: TestClient):
         body = client.post("/analyze", files=[_txt_upload(filename="doc.txt")]).json()
         assert body["organization"]["suggested_filename"].endswith(".txt")
@@ -331,23 +328,28 @@ class TestOrganizationDecision:
 # ---------------------------------------------------------------------------
 
 class TestTempFileCleanup:
+    @pytest.fixture(autouse=True)
+    def private_temp_dir(self, tmp_path, monkeypatch):
+        """Other processes (parallel test workers, a running API) also use the shared temp folder."""
+        monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+
     @patch("app.api.validate_analysis", return_value=_VALID_VALIDATION)
-    @patch("app.api.analyze_document", return_value=_VALID_ANALYSIS)
+    @patch("app.api.safe_analyze_document", return_value=_VALID_ANALYSIS)
     def test_temp_dir_cleaned_on_success(self, mock_analyze, mock_validate, client: TestClient):
-        """Verify that no filemind_ temp directories linger after a successful request."""
+        """Verify that no sortsense_ temp directories linger after a successful request."""
         import tempfile
         tmp_root = Path(tempfile.gettempdir())
-        before = set(tmp_root.glob("filemind_*"))
+        before = set(tmp_root.glob("sortsense_*"))
         client.post("/analyze", files=[_txt_upload()])
-        after = set(tmp_root.glob("filemind_*"))
+        after = set(tmp_root.glob("sortsense_*"))
         assert (after - before) == set(), f"Leaked temp dirs: {after - before}"
 
-    @patch("app.api.analyze_document", side_effect=OllamaUnavailableError("refused"))
+    @patch("app.api.safe_analyze_document", side_effect=RuntimeError("boom"))
     def test_temp_dir_cleaned_on_error(self, mock_analyze, client: TestClient):
         """Verify cleanup even when the pipeline raises."""
         import tempfile
         tmp_root = Path(tempfile.gettempdir())
-        before = set(tmp_root.glob("filemind_*"))
+        before = set(tmp_root.glob("sortsense_*"))
         client.post("/analyze", files=[_txt_upload()])
-        after = set(tmp_root.glob("filemind_*"))
+        after = set(tmp_root.glob("sortsense_*"))
         assert (after - before) == set()

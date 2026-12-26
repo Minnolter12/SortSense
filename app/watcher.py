@@ -8,6 +8,7 @@ Emits FileEvent objects. Has no dependency on the AI or database layers.
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -30,14 +31,14 @@ def _should_ignore(path: Path) -> bool:
     name = path.name
     return any(name.startswith(prefix) for prefix in _IGNORED_PREFIXES) or name.lower().endswith(_IGNORED_SUFFIXES)
 
-import time
+
 class _SortSenseHandler(FileSystemEventHandler):
     """Watchdog handler that converts raw events into FileEvent objects."""
 
     def __init__(self, on_event: Callable[[FileEvent], None]) -> None:
         super().__init__()
         self._on_event = on_event
-        self._seen: dict[str, float] = {}  # path -> timestamp
+        self._seen: dict[tuple[str, str], float] = {}  # (path, event type) -> timestamp
 
     def on_created(self, event: FileCreatedEvent) -> None:  # type: ignore[override]
         if event.is_directory:
@@ -58,8 +59,12 @@ class _SortSenseHandler(FileSystemEventHandler):
             logger.debug("Ignoring file: %s", path)
             return
 
-        key = str(path)
+        # A rename onto a path is not a duplicate of its creation: Firefox creates an empty
+        # 'file.pdf' first and renames the finished 'file.pdf.part' over it.
+        key = (str(path), event_type)
         now = time.time()
+        if len(self._seen) > 1000:
+            self._seen = {k: t for k, t in self._seen.items() if now - t < 2.0}
         # Suppress duplicates within 2 seconds
         if key in self._seen and (now - self._seen[key]) < 2.0:
             return

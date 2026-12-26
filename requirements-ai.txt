@@ -1,0 +1,3 @@
+# Optional: local AI for documents the offline engine is unsure about.
+# SortSense is complete without it. Also needs Ollama itself and SORTSENSE_ENABLE_AI=true.
+ollama

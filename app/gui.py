@@ -1,16 +1,11 @@
 """
-SortSense GUI — real-time dashboard wired to the live processing pipeline.
+SortSense GUI: a thin window over SortSenseEngine (app/engine.py).
 
-Architecture:
-  watcher thread  →  FileEvent
-                 →  self.after(0, _dispatch_event)   [marshal to Tk thread]
-                 →  threading.Thread(_run_pipeline)   [off Tk thread: IO + Ollama]
-                 →  self.after(0, _on_proposal | _on_pipeline_error)   [proposal only - never moves files]
-                                                      [marshal result to Tk thread]
+The engine watches folders and files documents on its own worker threads. Its
+callbacks are marshalled to the Tk thread with self.after(); no file handling
+happens in this module.
 """
 
-import os
-import shutil
 import threading
 import tkinter as tk
 from datetime import datetime
@@ -21,49 +16,16 @@ import customtkinter as ctk
 
 from app.config import settings
 from app.events import FileEvent
-from app.watcher import start_watcher
-from app.pipeline import process_file
-from app.proposals import APPROVED, EXECUTED, FAILED, PENDING, REJECTED, ProposalManager
-
-# ---------------------------------------------------------------------------
-# Pipeline imports — all pipeline errors must be caught locally so the GUI
-# never crashes due to a single bad file.
-# ---------------------------------------------------------------------------
-try:
-    from app.ingestion import ingest_file
-    from app.analyzer import (
-        analyze_document,
-        safe_analyze_document,
-        deterministic_analyze_document,
-        OllamaUnavailableError,
-        AnalysisParseError,
-    )
-    from app.validation import validate_analysis
-    from app.organizer import decide
-    _PIPELINE_AVAILABLE = True
-except Exception:  # pragma: no cover
-    _PIPELINE_AVAILABLE = False
+from app.engine import SortSenseEngine
+from app.pipeline import SUPPORTED_EXTS as _SUPPORTED_EXTS
+from app.proposals import APPROVED, EXECUTED, FAILED, PENDING, REJECTED
 
 from app.intent import (
-    AcademicYearConfig,
-    HistoryManager,
-    InstructionParser,
-    OperationRecord,
     OrganizationMode,
     OrganizationPlan,
     OrganizationPlanItem,
-    OrganizationPlanner,
-    OrganizationRule,
-    PathValidator,
     PlanItemStatus,
-    RuleCondition,
-    RuleDestination,
-    RuleManager,
-    SafeFileExecutor,
 )
-
-# Supported extensions (must match ingestion layer)
-_SUPPORTED_EXTS = {".pdf", ".txt", ".md"}
 
 # Configure appearance to modern dark mode
 ctk.set_appearance_mode("Dark")
@@ -89,43 +51,11 @@ COLOR_BUTTON_SECONDARY = "#1a222f"
 COLOR_BUTTON_SECONDARY_HOVER = "#243042"
 
 
-# ---------------------------------------------------------------------------
-# Smart folder finder — checks for an existing folder matching the category
-# keyword anywhere under sorted_base_dir (case-insensitive, one level deep).
-# ---------------------------------------------------------------------------
-
-def _find_existing_category_folder(base_dir: Path, category: str) -> Path | None:
-    if not base_dir.exists():
-        return None
-    keyword = category.lower()
-    try:
-        for child in base_dir.iterdir():
-            if child.is_dir() and keyword in child.name.lower():
-                return child
-    except PermissionError:
-        pass
-    return None
-
-
-def _safe_move(src: Path, target_dir: Path, new_filename: str) -> Path:
-    """Move src → target_dir/new_filename, handling collisions. Creates target_dir if needed."""
-    target_dir.mkdir(parents=True, exist_ok=True)
-    dest = target_dir / new_filename
-    counter = 1
-    while dest.exists():
-        stem = Path(new_filename).stem
-        ext = Path(new_filename).suffix
-        dest = target_dir / f"{stem}_{counter}{ext}"
-        counter += 1
-    shutil.move(str(src), str(dest))
-    return dest
-
-
 class SortSenseApp(ctk.CTk):
     def __init__(self):
         super().__init__()
 
-        self.title("SortSense — Gemma Local File Organizer")
+        self.title("SortSense — Offline File Organizer")
         self.geometry("1060x720")
         self.minsize(960, 640)
         self.configure(fg_color=COLOR_BG)
@@ -146,18 +76,13 @@ class SortSenseApp(ctk.CTk):
         # ---------------------------------------------------------------
         # Intent-driven system components
         # ---------------------------------------------------------------
-        self.academic_config = AcademicYearConfig(start_month=settings.academic_year_start_month)
-        self.rule_manager = RuleManager()
-        self.history_manager = HistoryManager()
-        self.instruction_parser = InstructionParser(academic_config=self.academic_config)
-        self.planner = OrganizationPlanner(rule_manager=self.rule_manager, academic_config=self.academic_config)
-        self.executor = SafeFileExecutor(history_manager=self.history_manager)
-        self.rule_matcher = self.planner.rule_matcher
-        self.destination_resolver = self.planner.destination_resolver
-        self.safe_executor = self.executor
-        self.proposals = ProposalManager(self.safe_executor, base_dir=settings.sorted_base_dir)
-        self._inflight: set[str] = set()  # paths currently being analysed (dedupes watcher events)
-
+        self.engine = SortSenseEngine()
+        self.rule_manager = self.engine.rules
+        self.history_manager = self.engine.history
+        self.planner = self.engine.planner
+        self.executor = self.engine.executor
+        self.proposals = self.engine.proposals
+        self.academic_config = self.engine.academic_config
         self._current_plan: OrganizationPlan | None = None
         self._intent_mode_var = ctk.StringVar(value="Hybrid")
         self._manual_dest_var = ctk.StringVar(value=str(settings.sorted_base_dir))
@@ -219,7 +144,7 @@ class SortSenseApp(ctk.CTk):
 
         brand_sub = ctk.CTkLabel(
             brand_text_frame,
-            text="● Gemma 4 · Local",
+            text="● Offline · Private",
             font=ctk.CTkFont(family="Segoe UI", size=11),
             text_color=COLOR_ACCENT_LIGHT,
             anchor="w",
@@ -309,11 +234,10 @@ class SortSenseApp(ctk.CTk):
         watched_card_inner = ctk.CTkFrame(watched_card, fg_color="transparent")
         watched_card_inner.pack(fill="x", padx=10, pady=2)
 
-        watched_list = list(settings.watched_dirs)
-        folder_name = watched_list[0].name if watched_list else "Downloads"
+        self._watched_name_var = ctk.StringVar(value=self._watched_name())
         ctk.CTkLabel(
             watched_card_inner,
-            text=f"📁  {folder_name}",
+            textvariable=self._watched_name_var,
             font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             text_color=COLOR_TEXT_PRIMARY,
             anchor="w",
@@ -381,7 +305,6 @@ class SortSenseApp(ctk.CTk):
 
         self.check_model_status_thread()
 
-        self.observer = None
         self.start_background_watcher()
 
         self.show_dashboard()
@@ -400,12 +323,10 @@ class SortSenseApp(ctk.CTk):
     def _on_closing(self):
         """Clean shutdown protocol when application window is closed."""
         self._is_shutting_down = True
-        if self.observer:
-            try:
-                self.observer.stop()
-                self.observer.join(timeout=1.0)
-            except Exception:
-                pass
+        try:
+            self.engine.stop(timeout=1.0)
+        except Exception:
+            pass
         self.destroy()
 
     def _check_first_run(self):
@@ -454,8 +375,8 @@ class SortSenseApp(ctk.CTk):
             "  pre-execution plan preview, and 1-click undo work immediately.\n\n"
             "• 100% Private & Offline: Your files, text, and metadata never leave\n"
             "  your machine. No cloud accounts, telemetry, or API keys.\n\n"
-            "• Optional Local AI: You can connect local Gemma 4 via Ollama at\n"
-            "  any time to unlock natural-language semantic understanding."
+            "• No AI Needed: Reading, renaming, rules and folder matching are all\n"
+            "  built in. Local AI is an optional extra you can enable in Settings."
         )
         ctk.CTkLabel(
             card,
@@ -477,7 +398,7 @@ class SortSenseApp(ctk.CTk):
             status_text = "🟢 Local AI Ready: Ollama is detected. Generative natural language rules are enabled."
             status_color = COLOR_ACCENT_LIGHT
         else:
-            status_text = "⚡ Deterministic Mode: Ready to use! (Local Ollama AI is completely optional)."
+            status_text = "⚡ Ready to use. Nothing else to install."
             status_color = "#38bdf8"
 
         ctk.CTkLabel(
@@ -621,7 +542,7 @@ class SortSenseApp(ctk.CTk):
 
         ctk.CTkLabel(
             model_card,
-            text="Ollama Local Engine",
+            text="Works without internet or AI",
             font=ctk.CTkFont(family="Segoe UI", size=11),
             text_color=COLOR_TEXT_MUTED,
         ).pack(anchor="w", padx=16, pady=(6, 14))
@@ -865,7 +786,7 @@ class SortSenseApp(ctk.CTk):
 
         subtitle = ctk.CTkLabel(
             header_frame,
-            text="Configure watched directory paths and local Ollama model settings",
+            text="Saved for the next launch",
             font=ctk.CTkFont(family="Segoe UI", size=12),
             text_color=COLOR_TEXT_SECONDARY,
             anchor="w",
@@ -889,7 +810,7 @@ class SortSenseApp(ctk.CTk):
 
         ctk.CTkLabel(
             dir_section,
-            text="Watched Directory",
+            text="Watched Folders (separate several with ;)",
             font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
             text_color=COLOR_TEXT_PRIMARY,
             anchor="w",
@@ -908,7 +829,7 @@ class SortSenseApp(ctk.CTk):
             height=38,
         )
         self.dir_entry.grid(row=0, column=0, sticky="ew", padx=(0, 10))
-        self.dir_entry.insert(0, ", ".join(str(d) for d in settings.watched_dirs))
+        self.dir_entry.insert(0, self._watch_text())
 
         ctk.CTkButton(
             dir_input_row,
@@ -924,6 +845,60 @@ class SortSenseApp(ctk.CTk):
             font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             command=self.browse_watch_directory,
         ).grid(row=0, column=1)
+
+        # Sorted folder
+        out_section = ctk.CTkFrame(card, fg_color="transparent")
+        out_section.pack(fill="x", padx=20, pady=(4, 12))
+        out_section.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            out_section,
+            text="Sorted Folder (used when you have no matching folder of your own)",
+            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            text_color=COLOR_TEXT_PRIMARY,
+            anchor="w",
+        ).grid(row=0, column=0, sticky="w", pady=(0, 6))
+        self.sorted_entry = ctk.CTkEntry(
+            out_section,
+            corner_radius=8,
+            fg_color=COLOR_INPUT_BG,
+            border_color=COLOR_CARD_BORDER,
+            text_color=COLOR_TEXT_PRIMARY,
+            height=38,
+        )
+        self.sorted_entry.grid(row=1, column=0, sticky="ew", padx=(0, 10))
+        self.sorted_entry.insert(0, str(settings.sorted_base_dir))
+        ctk.CTkButton(
+            out_section,
+            text="Browse",
+            width=84,
+            height=38,
+            corner_radius=8,
+            fg_color=COLOR_BUTTON_SECONDARY,
+            hover_color=COLOR_BUTTON_SECONDARY_HOVER,
+            text_color=COLOR_TEXT_PRIMARY,
+            border_width=1,
+            border_color="#263345",
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            command=self.browse_sorted_directory,
+        ).grid(row=1, column=1)
+
+        # Behaviour
+        def add_switch(text: str, on: bool) -> ctk.CTkSwitch:
+            switch = ctk.CTkSwitch(card, text=text, font=ctk.CTkFont(family="Segoe UI", size=12),
+                                   text_color=COLOR_TEXT_PRIMARY, progress_color=COLOR_ACCENT)
+            switch.pack(anchor="w", padx=20, pady=(8, 0))
+            if on:
+                switch.select()
+            return switch
+
+        self.auto_switch = add_switch("Move recognized files automatically (off: everything waits for review)",
+                                      settings.auto_organize)
+        self.ocr_switch = add_switch("Read scanned PDFs and photos of documents", settings.ocr)
+
+        # Optional AI
+        self.ai_switch = add_switch(
+            "Use optional local AI (Gemma via Ollama) for documents the offline engine is unsure about",
+            settings.enable_ai)
 
         # Gemma Model
         model_section = ctk.CTkFrame(card, fg_color="transparent")
@@ -987,6 +962,10 @@ class SortSenseApp(ctk.CTk):
             command=self.save_settings,
         )
         save_btn.pack(side="right")
+        self._settings_status = ctk.CTkLabel(btn_row, text="", anchor="w", justify="left", wraplength=560,
+                                             font=ctk.CTkFont(family="Segoe UI", size=12),
+                                             text_color=COLOR_TEXT_SECONDARY)
+        self._settings_status.pack(side="left", fill="x", expand=True)
 
         return frame
 
@@ -1090,7 +1069,7 @@ class SortSenseApp(ctk.CTk):
         # Engine Status Banner
         self._engine_status_label = ctk.CTkLabel(
             input_card,
-            text="⚡ Deterministic Mode Active · Rules & manual destinations operate offline without Ollama.",
+            text="⚡ Offline engine active",
             font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             text_color="#f59e0b",
             anchor="w",
@@ -1382,16 +1361,15 @@ class SortSenseApp(ctk.CTk):
             self._rule_status_var.set("Please enter an instruction.")
             return
 
-        rule, clarification = self.instruction_parser.parse(instr)
+        # The destination box starts out as the general sorted folder; only a folder the user
+        # picked there should become part of the rule.
+        chosen = self._manual_dest_var.get().strip()
+        default = chosen if chosen and Path(chosen) != Path(settings.sorted_base_dir) else None
+        rule, clarification = self.engine.add_instruction(instr, default_destination=default)
         if clarification or not rule:
             self._rule_status_var.set(clarification or "Instruction was ambiguous.")
             return
 
-        dest_root = self._manual_dest_var.get().strip()
-        if dest_root and not rule.destination.root:
-            rule.destination.root = dest_root
-
-        self.rule_manager.add_rule(rule)
         self._rule_status_var.set(f"Saved rule: '{rule.rule_name}'")
         self._refresh_rules_list()
 
@@ -1409,7 +1387,7 @@ class SortSenseApp(ctk.CTk):
             # Let user select files
             chosen = filedialog.askopenfilenames(
                 title="Select Files to Organize",
-                filetypes=[("Documents", "*.pdf *.txt *.md"), ("All Files", "*.*")],
+                filetypes=[("Documents", " ".join(f"*{e}" for e in sorted(_SUPPORTED_EXTS))), ("All Files", "*.*")],
             )
             if chosen:
                 files_to_plan = [Path(p) for p in chosen]
@@ -1421,6 +1399,8 @@ class SortSenseApp(ctk.CTk):
         mode = self._get_current_mode()
         instr = self._instruction_var.get().strip()
         manual_dest = self._manual_dest_var.get().strip() or None
+        if manual_dest and mode != OrganizationMode.MANUAL_DESTINATION and Path(manual_dest) == Path(settings.sorted_base_dir):
+            manual_dest = None  # untouched default: let rules and existing folders decide
 
         self._rule_status_var.set(f"Analyzing {len(files_to_plan)} file(s)...")
 
@@ -1440,7 +1420,7 @@ class SortSenseApp(ctk.CTk):
 
     def _on_plan_created(self, plan: OrganizationPlan):
         self._current_plan = plan
-        self._rule_status_var.set(f"Plan created: {plan.total_count} file(s).")
+        self._rule_status_var.set(plan.clarification or f"Plan created: {plan.total_count} file(s).")
         self.show_preview()
 
     def _refresh_rules_list(self):
@@ -1746,7 +1726,7 @@ class SortSenseApp(ctk.CTk):
                 ).grid(row=0, column=2, padx=12, pady=10)
 
     def _undo_operation(self, op_id: str):
-        success, msg = self.executor.undo_operation(op_id)
+        success, msg = self.engine.undo(op_id)
         self._log_raw(f"[Undo] {msg}\n")
         self._refresh_history_list()
 
@@ -1758,40 +1738,77 @@ class SortSenseApp(ctk.CTk):
         """Open native folder picker to choose a watched directory."""
         directory = filedialog.askdirectory(title="Select Watched Directory")
         if directory:
-            self.dir_entry.delete(0, "end")
-            self.dir_entry.insert(0, directory)
+            self._set_entry(self.dir_entry, directory)
+
+    def browse_sorted_directory(self):
+        directory = filedialog.askdirectory(title="Select Sorted Folder")
+        if directory:
+            self._set_entry(self.sorted_entry, directory)
+
+    @staticmethod
+    def _set_entry(entry, text: str):
+        entry.delete(0, "end")
+        entry.insert(0, text)
+
+    @staticmethod
+    def _watched_name() -> str:
+        names = sorted(d.name for d in settings.watched_dirs)
+        return f"📁  {names[0] if names else 'Downloads'}" + (f" +{len(names) - 1}" if len(names) > 1 else "")
+
+    @staticmethod
+    def _watch_text() -> str:
+        return "; ".join(sorted(str(d) for d in settings.watched_dirs))
 
     def save_settings(self):
-        """Apply model/host settings immediately; persist watch dir via env var."""
-        settings.gemma_model = self.model_entry.get()
-        settings.ollama_host = self.host_entry.get()
+        """Validate, remember for the next launch, and apply to the running engine."""
+        changes = {
+            "enable_ai": bool(self.ai_switch.get()),
+            "auto_organize": bool(self.auto_switch.get()),
+            "ocr": bool(self.ocr_switch.get()),
+            "gemma_model": self.model_entry.get(),
+            "ollama_host": self.host_entry.get(),
+            "sorted_base_dir": self.sorted_entry.get(),
+        }
+        folders = [d.strip() for d in self.dir_entry.get().split(";") if d.strip()]
+        if not folders:
+            changes["watch_dirs"] = None  # back to detecting the browsers' folders
+        elif self.dir_entry.get().strip() != self._watch_text():
+            changes["watch_dirs"] = folders  # untouched text keeps automatic detection
+        # Only what differs, so an untouched value is not frozen into the settings file
+        changes = {k: v for k, v in changes.items() if k == "watch_dirs" or v != self._as_shown(k)}
+        old_sorted = str(settings.sorted_base_dir)
+        try:
+            settings.save(**changes)
+        except (ValueError, OSError) as exc:
+            errors = getattr(exc, "errors", None)
+            reason = "; ".join(e["msg"] for e in errors()) if callable(errors) else str(exc)
+            self._settings_status.configure(text=f"Not saved: {reason}", text_color="#f87171")
+            return
+        if self._manual_dest_var.get() == old_sorted:
+            self._manual_dest_var.set(str(settings.sorted_base_dir))
+        self._set_entry(self.dir_entry, self._watch_text())
+        self._watched_name_var.set(self._watched_name())
 
-        watch_dir = self.dir_entry.get().strip()
-        if watch_dir:
-            os.environ["SORTSENSE_WATCHED_DIR"] = watch_dir
-            os.environ["FILEMIND_WATCHED_DIR"] = watch_dir
+        overridden = sorted({v for k in changes if (v := settings.env_override(k))})
+        note = f" At the next launch {', '.join(overridden)} will take precedence." if overridden else ""
+        self._settings_status.configure(text=f"Settings saved.{note}", text_color=COLOR_ACCENT_LIGHT)
+        self._log_raw(f"[Settings] Saved: {', '.join(changes) or 'nothing changed'}\n")
+        # Off the Tk thread: waiting for the old watcher must never freeze the window
+        threading.Thread(target=self._apply_settings_worker, daemon=True).start()
 
-            # Stop old observer and start new one off the Tk thread so join()
-            # never blocks the GUI. self.observer is cleared immediately so
-            # _on_closing won't try to stop an already-stopping observer.
-            old_observer = self.observer
-            self.observer = None
+    @staticmethod
+    def _as_shown(name: str):
+        value = getattr(settings, name)
+        return str(value) if isinstance(value, Path) else value
 
-            def _restart_observer():
-                if old_observer is not None:
-                    try:
-                        old_observer.stop()
-                        old_observer.join(timeout=3.0)
-                    except Exception:
-                        pass
-                self.after(0, self.start_background_watcher)
-
-            threading.Thread(target=_restart_observer, daemon=True).start()
-
-        self._log_raw(
-            f"[Settings] Saved — model={settings.gemma_model}  host={settings.ollama_host}\n"
-            f"[Settings] Watch dir updated: {watch_dir or '(auto-detected)'}\n"
-        )
+    def _apply_settings_worker(self):
+        try:
+            self.engine.apply_settings()
+            message = f"[Settings] Watching: {self._watch_text()}\n"
+        except Exception as exc:
+            message = f"[Settings] Could not restart watching: {exc}\n"
+        if not self._is_shutting_down:
+            self.after(0, self._log_raw, message)
 
     # -------------------------------------------------------------------
     # Navigation
@@ -1876,7 +1893,7 @@ class SortSenseApp(ctk.CTk):
             elif key == "model_missing":
                 engine_text = f"Ollama is running but '{settings.gemma_model}' is not pulled. Run: ollama pull {settings.gemma_model}. Deterministic mode is active meanwhile."
             else:
-                engine_text = f"{label}. Content-based rules, suggestions and manual destinations work fully offline."
+                engine_text = f"{label}. Renaming, rules and folder matching work fully offline."
 
             if getattr(self, "_is_shutting_down", False):
                 return
@@ -1893,121 +1910,57 @@ class SortSenseApp(ctk.CTk):
     # -------------------------------------------------------------------
 
     def start_background_watcher(self):
-        def on_event(event: FileEvent):
-            self.after(0, self._dispatch_event, event)
+        """Start the engine. Its callbacks arrive on worker threads and are handed to the Tk thread."""
+        def on_tk(handler):
+            def forward(*args):
+                if not getattr(self, "_is_shutting_down", False):
+                    self.after(0, handler, *args)
+            return forward
 
+        self.engine.on_event = on_tk(self._on_file_detected)
+        self.engine.on_result = on_tk(self._on_proposal)
+        self.engine.on_skipped = on_tk(self._on_file_skipped)
         try:
-            self.observer = start_watcher(on_event=on_event)
+            self.engine.start()
         except Exception as exc:
             self.after(0, self._log_raw, f"ERROR: Failed to start watcher: {exc}\n")
 
-    def _dispatch_event(self, event: FileEvent):
-        """Called on the Tk main thread. Filters by extension, then offloads to worker."""
-        ext = Path(event.path).suffix.lower()
-        timestamp = event.timestamp.strftime("%H:%M:%S")
-        raw_msg = f"[{timestamp}] Detected ({event.event_type}): {event.file_name}\n"
-        self._log_raw(raw_msg)
+    def _on_file_detected(self, event: FileEvent):
+        self._log_raw(f"[{event.timestamp:%H:%M:%S}] Detected ({event.event_type}): {event.file_name}\n")
 
-        if ext not in _SUPPORTED_EXTS:
-            self._log_raw(f"[{timestamp}] Skipped (unsupported extension '{ext}'): {event.file_name}\n")
-            return
-
-        if not _PIPELINE_AVAILABLE:
-            self._log_raw(f"[{timestamp}] Pipeline unavailable - skipping {event.file_name}\n")
-            return
-
-        key = str(event.path)
-        if key in self._inflight:  # duplicate watcher event for a file already being analysed
-            return
-        self._inflight.add(key)
-        threading.Thread(target=self._run_pipeline, args=(event,), daemon=True).start()
-
-    def _rule_override(self, document, analysis):
-        """Saved-rule hook (worker thread; read-only). Returns (dest_dir, filename, rule_name) or None."""
-        rules = self.rule_manager.get_all_rules(include_disabled=False)
-        match = self.rule_matcher.match(document, analysis, rules)
-        if match.matched_rule and not match.is_conflict:
-            resolved = self.destination_resolver.resolve(
-                document=document, analysis=analysis, matched_rule=match.matched_rule)
-            return resolved.target_directory, resolved.target_filename, match.matched_rule.rule_name
-        return None
-
-    def _run_pipeline(self, event: FileEvent):
-        """Worker thread: analyse one file and hand a PROPOSAL to the Tk thread. Never moves files."""
-        path = str(event.path)
-        filename = event.file_name
-        timestamp = event.timestamp.strftime("%H:%M:%S")
-        try:
-            proposal = process_file(path, base_dir=settings.sorted_base_dir, rule_hook=self._rule_override)
-            if proposal is None:
-                self.after(0, self._log_raw, f"[{timestamp}] Skipped (incomplete or unreadable): {filename}\n")
-            else:
-                self.after(0, self._on_proposal, timestamp, proposal)
-        except Exception as exc:
-            self.after(0, self._on_pipeline_error, timestamp, filename, str(exc))
-        finally:
-            self.after(0, self._inflight.discard, path)
+    def _on_file_skipped(self, path: Path, reason: str):
+        self._log_raw(f"[{datetime.now():%H:%M:%S}] Skipped: {path.name} ({reason})\n")
 
     def _update_counters(self):
         """Dashboard counters reflect real state: pending = awaiting approval/execution, processed = executed."""
         counts = self.proposals.counts()
-        self._pending_count = counts[PENDING] + counts[APPROVED]
+        self._pending_count = counts[PENDING] + counts[APPROVED] + counts[FAILED]
         self._pending_var.set(str(self._pending_count))
         self._processed_var.set(str(self._processed_count))
 
-    def _on_proposal(self, timestamp: str, proposal):
-        """Tk thread: handle new proposal (auto-move high confidence, review queue for low confidence)."""
-        self.proposals.add(proposal)
+    def _on_proposal(self, proposal):
+        """Tk thread: show what the engine did with a file."""
+        timestamp = f"{datetime.now():%H:%M:%S}"
         dest = proposal.destination_dir if proposal.destination_dir else "(you choose)"
-
-        if not proposal.needs_review and proposal.destination_dir is not None:
-            # High confidence (>= 0.85 and valid destination): auto-organize immediately
-            try:
-                record = self.safe_executor.execute_move(
-                    proposal.source_path,
-                    Path(proposal.destination_dir),
-                    proposal.proposed_name,
-                    mode_name=proposal.engine,
-                )
-                proposal.status = EXECUTED
-                proposal.operation_id = record.operation_id
-                proposal.executed_path = Path(record.destination_path)
-                self._processed_count += 1
-                self._activity_lines.insert(
-                    0,
-                    f"- {timestamp} - Auto-Organized: {proposal.original_name}\n"
-                    f"  -> {proposal.destination_dir.name}/{proposal.proposed_name} | {proposal.category} "
-                    f"(conf={proposal.confidence:.0%}, {proposal.engine})\n",
-                )
-                self._log_raw(f"[{timestamp}] AUTO-ORGANIZED: {proposal.original_name} -> {proposal.executed_path} "
-                              f"(conf={proposal.confidence:.0%}, {proposal.engine})\n")
-            except Exception as exc:
-                proposal.status = FAILED
-                proposal.error = str(exc)
-                self._activity_lines.insert(
-                    0,
-                    f"- {timestamp} - Auto-Organize Failed: {proposal.original_name}\n"
-                    f"  Error: {exc}\n",
-                )
-                self._log_raw(f"[{timestamp}] ERROR moving {proposal.original_name}: {exc}\n")
+        how = f"{proposal.confidence:.0%}, " + (f"rule '{proposal.rule.rule_name}'" if proposal.rule else proposal.engine)
+        if proposal.status == EXECUTED:
+            self._processed_count += 1
+            line = (f"- {timestamp} - Auto-Organized: {proposal.original_name}\n"
+                    f"  -> {proposal.executed_path.parent.name}/{proposal.executed_path.name} | {proposal.category} ({how})\n")
+            log = f"AUTO-ORGANIZED: {proposal.original_name} -> {proposal.executed_path} ({how})"
+        elif proposal.status == FAILED:
+            line = f"- {timestamp} - Auto-Organize Failed: {proposal.original_name}\n  Error: {proposal.error}\n"
+            log = f"ERROR moving {proposal.original_name}: {proposal.error}"
         else:
-            # Low confidence or requires user decision: route to Review Queue
-            self._activity_lines.insert(
-                0,
-                f"- {timestamp} - Review Needed: {proposal.original_name}\n"
-                f"  -> Suggested: {proposal.proposed_name} | {proposal.category} | confidence {proposal.confidence:.0%} "
-                f"({proposal.engine})\n  Awaiting your review in Review Queue\n",
-            )
-            self._log_raw(f"[{timestamp}] REVIEW NEEDED: {proposal.original_name} -> {dest}/{proposal.proposed_name} "
-                          f"(conf={proposal.confidence:.0%}, {proposal.engine})\n")
-
+            line = (f"- {timestamp} - Review Needed: {proposal.original_name}\n"
+                    f"  -> Suggested: {proposal.proposed_name} | {proposal.category} ({how})\n"
+                    f"  Awaiting your review in Review Queue\n")
+            log = f"REVIEW NEEDED: {proposal.original_name} -> {dest}/{proposal.proposed_name} ({how})"
+        self._activity_lines.insert(0, line)
+        self._log_raw(f"[{timestamp}] {log}\n")
         self._update_counters()
         self._refresh_dashboard_activity()
         self._refresh_review_queue()
-
-    def _on_pipeline_error(self, timestamp: str, filename: str, error: str):
-        """Called on Tk thread for unexpected pipeline exceptions."""
-        self._log_raw(f"[{timestamp}] ERROR processing {filename}: {error}\n")
 
     def _refresh_dashboard_activity(self):
         """Rewrite the Recent Activity textbox from self._activity_lines (newest first)."""
@@ -2020,7 +1973,7 @@ class SortSenseApp(ctk.CTk):
     # -- Review Queue = approval screen ------------------------------------
 
     def _open_proposals(self):
-        return [p for p in self.proposals.items() if p.status in (PENDING, APPROVED)]
+        return [p for p in self.proposals.items() if p.status in (PENDING, APPROVED, FAILED)]
 
     def _refresh_review_queue(self):
         for widget in self._review_scroll.winfo_children():
@@ -2111,6 +2064,7 @@ class SortSenseApp(ctk.CTk):
             self.proposals.reject(pid)
         except (KeyError, ValueError) as exc:
             self._log_raw(f"[Review] {exc}\n")
+        self.engine.save_queue()
         self._update_counters()
         self._refresh_review_queue()
 
@@ -2128,6 +2082,7 @@ class SortSenseApp(ctk.CTk):
     def _execute_approved_proposals(self):
         def worker():
             ok, bad, errs = self.proposals.execute_approved()
+            self.engine.save_queue()
             self.after(0, self._on_proposals_executed, ok, bad, errs)
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2150,15 +2105,26 @@ class SortSenseApp(ctk.CTk):
         self.activity_textbox.see("end")
         self.activity_textbox.configure(state="disabled")
 
-    def log_activity(self, event: FileEvent):
-        """Alias preserved for backward compatibility."""
-        self._dispatch_event(event)
-
     def log_error(self, msg: str):
         """Alias preserved for backward compatibility."""
         self._log_raw(f"ERROR: {msg}\n")
 
 
+def run() -> None:
+    """Open the app, unless it is already open."""
+    from app.instance import acquire
+    from app.logs import setup_logging
+
+    setup_logging()
+    if not acquire():
+        from tkinter import Tk, messagebox
+        root = Tk()
+        root.withdraw()
+        messagebox.showinfo("SortSense", "SortSense is already running.")
+        root.destroy()
+        return
+    SortSenseApp().mainloop()
+
+
 if __name__ == "__main__":
-    app = SortSenseApp()
-    app.mainloop()
+    run()

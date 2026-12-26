@@ -1,7 +1,7 @@
 """
 Tests for app/document.py and app/ingestion.py.
 
-PDF fixtures are created programmatically with PyMuPDF so there is no
+PDF fixtures are created by tests/pdf_factory.py so there is no
 dependency on external files.  TXT / MD fixtures are written as strings.
 """
 
@@ -9,11 +9,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pymupdf
 import pytest
 
 from app.document import NormalizedDocument
 from app.ingestion import ingest_file
+from tests.pdf_factory import make_pdf
 
 
 # ---------------------------------------------------------------------------
@@ -36,26 +36,14 @@ def md_file(tmp_path: Path) -> Path:
 
 @pytest.fixture()
 def pdf_file(tmp_path: Path) -> Path:
-    """Create a real two-page PDF with deterministic content using PyMuPDF."""
-    p = tmp_path / "report.pdf"
-    doc = pymupdf.open()
-    for i, text in enumerate(["Page one content.", "Page two content."], start=1):
-        page = doc.new_page()
-        page.insert_text((72, 72), text)
-    doc.save(str(p))
-    doc.close()
-    return p
+    """Create a real two-page PDF with deterministic content."""
+    return make_pdf(tmp_path / "report.pdf", "Page one content.", "Page two content.")
 
 
 @pytest.fixture()
 def empty_pdf(tmp_path: Path) -> Path:
     """A valid PDF with pages that contain no text."""
-    p = tmp_path / "empty.pdf"
-    doc = pymupdf.open()
-    doc.new_page()   # blank page — no text inserted
-    doc.save(str(p))
-    doc.close()
-    return p
+    return make_pdf(tmp_path / "empty.pdf", "")
 
 
 @pytest.fixture()
