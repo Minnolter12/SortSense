@@ -66,7 +66,7 @@ Every move is logged and can be undone with one click. All processing stays on t
 - **Smart folder matching** — finds and reuses existing category folders instead of creating duplicates.
 - **Multi-browser watch** — auto-detects Chrome, Firefox, and OS-default download paths on Windows and Linux.
 - **Review Queue** — low-confidence files are surfaced in the GUI for manual one-click placement.
-- **Live dashboard** — real-time Files Processed, Pending Review, and Model Status counters.
+- **Live dashboard** — real-time Files Processed, Pending Review, and Engine status counters.
 
 ## Innovation and Differentiation
 
@@ -293,8 +293,8 @@ Follow this step-by-step workflow to test the intent-driven file organization:
    - Verify detected document types, extracted subjects, and proposed target paths.
    - Inspect confidence scores and routing explanations.
    - Optionally edit individual targets or reject specific items.
-7. **Execute Approved Batch:**
-   Click **🚀 Execute Approved Batch**. SortSense safely performs collision-safe atomic moves.
+7. **Move Approved Files:**
+   Click **▶ Move Approved Files**. SortSense safely performs collision-safe atomic moves.
 8. **Verify Output:**
    Open `~/Documents/College/Examination Papers/` and verify that documents are neatly sorted into subject subfolders (e.g. `Examination Papers/NLP/`).
 9. **Demonstrate 1-Click Undo:**

@@ -175,11 +175,11 @@ class OllamaServiceManager:
             return "deterministic", "Offline Engine Ready (Ollama not installed)"
         server_up, model_ready, _msg = cls.check_service_status()
         if not server_up:
-            return "ollama_unavailable", "Ollama Unavailable - using Deterministic Mode"
+            return "ollama_unavailable", "Ollama Unavailable - using the offline engine"
         if not model_ready:
             return "model_missing", f"Ollama Available / Model Missing ({settings.gemma_model})"
         if cls._last_request_error:
-            return "request_failed", "Model Request Failed - using Deterministic Mode"
+            return "request_failed", "Model Request Failed - using the offline engine"
         return "gemma_active", f"Gemma AI Active ({settings.gemma_model})"
 
     @classmethod
