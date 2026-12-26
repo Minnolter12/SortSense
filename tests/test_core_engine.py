@@ -25,6 +25,7 @@ from app.intent.rule_manager import RuleManager
 from app.naming import choose_filename, clean_filename, is_generic_filename
 from app.pipeline import wait_until_stable
 from app.proposals import EXECUTED, PENDING
+from tests.pdf_factory import make_pdf
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -135,18 +136,11 @@ class TestContentNaming:
         home.run("DOC-WA1.txt", bill("May 2026"))
         assert home.where(home.run("DOC-WA2.txt", bill("May 2026"))) == "Sorted/Utilities/Electricity_Bill_May_2026_1.txt"
 
-    def test_real_pdf_and_its_metadata_title(self, home, tmp_path):
-        pymupdf = pytest.importorskip("pymupdf")
-        path = home.downloads / "DOC-WA0012.pdf"
-        with pymupdf.open() as doc:
-            doc.new_page().insert_text((72, 72), bill("September 2026"))
-            doc.save(path)
+    def test_real_pdf_and_its_metadata_title(self, home):
+        path = make_pdf(home.downloads / "DOC-WA0012.pdf", bill("September 2026"))
         assert home.where(home.engine.process(path, wait=False)) == "Sorted/Utilities/Electricity_Bill_September_2026.pdf"
-        path = home.downloads / "scan2.pdf"
-        with pymupdf.open() as doc:
-            doc.new_page().insert_text((72, 72), "this is some plain text, without any heading at all.")
-            doc.set_metadata({"title": "Microsoft Word - Garden Redesign Plan.docx"})
-            doc.save(path)
+        path = make_pdf(home.downloads / "scan2.pdf", "this is some plain text, without any heading at all.",
+                        title="Microsoft Word - Garden Redesign Plan.docx")
         proposal = home.engine.process(path, wait=False)
         assert proposal.status == PENDING and proposal.proposed_name == "Garden_Redesign_Plan.pdf"
 
@@ -532,6 +526,8 @@ class TestSafety:
             link.symlink_to(secret)
         except OSError:
             pytest.skip("symlinks not permitted")
+        if not link.is_symlink():
+            pytest.skip("symlinks not supported")
         with pytest.raises(RuntimeError, match="symbolic link"):
             SafeFileExecutor(HistoryManager(tmp_path / "h.json")).execute_move(link, tmp_path / "out", "x.txt")
         assert secret.exists()
@@ -597,7 +593,7 @@ class TestNoAIByDefault:
             "f.write_text('Electricity Bill\\nBill Month: May 2026\\nUnits consumed: 2\\nConsumer No: 5\\n')\n"
             "p = SortSenseEngine(base_dir=root / 'S', watch_dirs=[root / 'D'], folder_roots=[]).process(f, wait=False)\n"
             "print(p.status, p.executed_path.name)\n")
-        env = {**os.environ, "PYTHONPATH": str(REPO), "SORTSENSE_RULES_FILE": str(tmp_path / "r.json"),
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(REPO), os.environ.get("PYTHONPATH")])), "SORTSENSE_RULES_FILE": str(tmp_path / "r.json"),
                "SORTSENSE_HISTORY_FILE": str(tmp_path / "h.json"),
                "SORTSENSE_STATE_FILE": str(tmp_path / "s.json"), "SORTSENSE_ENABLE_AI": ""}
         out = subprocess.run([sys.executable, "-c", code, str(tmp_path)], env=env, capture_output=True, text=True, timeout=60)

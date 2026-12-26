@@ -1,6 +1,7 @@
 pydantic
 watchdog
-pymupdf
+pypdfium2
+tesserocr
 fastapi[standard]
 python-multipart
 pytest

@@ -18,7 +18,7 @@ import threading
 from pathlib import Path
 
 from app.document import NormalizedDocument
-from app.ocr import IMAGE_EXTENSIONS, load_image, ocr_image, ocr_pdf
+from app.ocr import IMAGE_EXTENSIONS, MAX_IMAGE_SIDE, MAX_PAGES, PAGE_DPI, load_image, ocr_available, read_images
 from app.office import OFFICE_EXTENSIONS, OfficeError, read_office
 
 logger = logging.getLogger(__name__)
@@ -42,8 +42,8 @@ _TEXT_EXTENSIONS = {"txt", "md"}
 # Files whose content is read. Photos are separate: most of them are not documents.
 DOCUMENT_EXTENSIONS = frozenset({"pdf"} | _TEXT_EXTENSIONS | OFFICE_EXTENSIONS)
 
-# PyMuPDF must not be used by two threads at once, and files are processed in parallel.
-_mupdf_lock = threading.Lock()
+# PDFium must not be used by two threads at once, and files are processed in parallel.
+_pdfium_lock = threading.Lock()
 
 
 # ---------------------------------------------------------------------------
@@ -80,17 +80,45 @@ def _make_doc(path: Path, text: str, page_count: int | None, status: str,
     )
 
 
-def _extract_pdf_pymupdf(path: Path) -> tuple[str, int, bool, str | None]:
+def _extract_pdf_pdfium(path: Path) -> tuple[str, int, bool, str | None]:
     """Return (text, page_count, encrypted, metadata_title). Raises on unreadable files."""
-    import pymupdf
+    import pypdfium2
 
-    with _mupdf_lock, pymupdf.open(str(path)) as doc:
-        if getattr(doc, "needs_pass", False):
-            return "", 0, True, None
-        text = "\n".join(page.get_text() for page in doc)
-        if not text.strip():
-            text = ocr_pdf(doc)
-        return text, len(doc), False, _clean_metadata_title((doc.metadata or {}).get("title"))
+    scans = []
+    with _pdfium_lock:
+        try:
+            pdf = pypdfium2.PdfDocument(path)
+        except pypdfium2.PdfiumError as exc:
+            if "password" in str(exc).lower():
+                return "", 0, True, None
+            raise
+        try:
+            texts = []
+            for number in range(len(pdf)):
+                page = pdf[number]
+                textpage = page.get_textpage()
+                texts.append(textpage.get_text_range().replace("\r\n", "\n").replace("\x00", ""))
+                textpage.close()
+                page.close()
+            text, count = "\n".join(texts), len(texts)
+            title = _clean_metadata_title(pdf.get_metadata_dict().get("Title"))
+            if not text.strip() and ocr_available():
+                scans = [_render(pdf, n) for n in range(min(MAX_PAGES, count))]
+        finally:
+            pdf.close()
+    if scans:  # slow, so other files may use PDFium meanwhile
+        text = read_images(scans)
+    return text, count, False, title
+
+
+def _render(pdf, number: int):
+    page = pdf[number]
+    try:
+        # A poster-sized page must not become a gigantic picture
+        scale = min(PAGE_DPI / 72, MAX_IMAGE_SIDE / max(*page.get_size(), 1))
+        return page.render(scale=scale, grayscale=True).to_pil().copy()
+    finally:
+        page.close()
 
 
 def _extract_pdf_pypdf(path: Path) -> tuple[str, int, bool, str | None]:
@@ -112,11 +140,11 @@ def _extract_pdf_pypdf(path: Path) -> tuple[str, int, bool, str | None]:
 
 
 def _ingest_pdf(path: Path) -> NormalizedDocument:
-    """Extract text from every page of a PDF (PyMuPDF preferred, pypdf fallback)."""
+    """Extract text from every page of a PDF (PDFium preferred, pypdf fallback)."""
     extractors = []
     try:
-        import pymupdf  # noqa: F401
-        extractors.append(_extract_pdf_pymupdf)
+        import pypdfium2  # noqa: F401
+        extractors.append(_extract_pdf_pdfium)
     except ImportError:
         pass
     try:
@@ -125,7 +153,7 @@ def _ingest_pdf(path: Path) -> NormalizedDocument:
     except ImportError:
         pass
     if not extractors:
-        raise ImportError("A PDF library is required for PDF ingestion: pip install pymupdf (or pypdf)")
+        raise ImportError("A PDF library is required for PDF ingestion: pip install pypdfium2 (or pypdf)")
 
     for extract in extractors:
         try:
@@ -183,11 +211,8 @@ def _ingest_office(path: Path) -> NormalizedDocument:
 
 def _ingest_image(path: Path) -> NormalizedDocument:
     """A photo or scan of a document. An ordinary picture has no text and stays 'unsupported'."""
-    png = load_image(path)
-    text = ""
-    if png is not None:
-        with _mupdf_lock:
-            text = ocr_image(png)
+    image = load_image(path) if ocr_available() else None
+    text = read_images([image]) if image is not None else ""
     return _make_doc(path, text=text, page_count=None, status="ok" if text else "unsupported")
 
 

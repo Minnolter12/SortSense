@@ -1,9 +1,9 @@
 """Office files, scans and photos, saved settings, memory between runs, and the REST API."""
 from __future__ import annotations
 
-import io
 import json
 import os
+import sys
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -20,8 +20,7 @@ from app.intent.executor import HistoryManager
 from app.intent.models import OrganizationRule
 from app.intent.rule_manager import RuleManager
 from app.proposals import EXECUTED, FAILED, PENDING
-
-pymupdf = pytest.importorskip("pymupdf")
+from tests.pdf_factory import make_pdf, page_image, scanned_pdf
 
 BILL = ("BSES Rajdhani Power Limited\nElectricity Bill\nBill Month: September 2026\nConsumer No: 100\n"
         "Units consumed: 230\nAmount Payable: Rs 1,840\n")
@@ -45,21 +44,6 @@ def docx(path: Path, text: str, title: str = "", header: str = "") -> Path:
     if header:
         parts["word/header1.xml"] = f"<w:hdr {W}>{body(header)}</w:hdr>"
     return archive(path, parts)
-
-
-def page_image(text: str) -> bytes:
-    with pymupdf.open() as doc:
-        page = doc.new_page()
-        page.insert_text((72, 72), text, fontsize=13)
-        return page.get_pixmap(dpi=150).tobytes("png")
-
-
-def scanned_pdf(path: Path, text: str) -> Path:
-    with pymupdf.open() as doc:
-        page = doc.new_page()
-        page.insert_image(page.rect, stream=page_image(text))
-        doc.save(path)
-    return path
 
 
 @pytest.fixture()
@@ -138,7 +122,7 @@ class TestScansAndPhotos:
     def test_photo_of_a_bill_is_filed_even_sideways(self, make, tmp_path):
         engine = make()
         path = tmp_path / "Downloads" / "IMG-20261008-WA0004.jpg"
-        image = Image.open(io.BytesIO(page_image(BILL))).convert("RGB")
+        image = page_image(BILL).convert("RGB")
         exif = Image.Exif()
         exif[0x0112] = 6  # stored rotated; viewers turn it upright, as phones record it
         image.rotate(90, expand=True).save(path, exif=exif)
@@ -161,17 +145,15 @@ class TestScansAndPhotos:
         monkeypatch.setattr(settings, "ocr", False)
         assert ingest_file(scanned_pdf(tmp_path / "a.pdf", BILL)).extraction_status == "empty"
 
+    def test_without_the_recognition_package(self, tmp_path, monkeypatch):
+        monkeypatch.setitem(sys.modules, "tesserocr", None)
+        assert ingest_file(scanned_pdf(tmp_path / "a.pdf", BILL)).extraction_status == "empty"
+
     def test_many_pdfs_at_once(self, tmp_path):
-        paths = []
-        for i in range(24):
-            with pymupdf.open() as doc:
-                for _ in range(5):
-                    doc.new_page().insert_text((72, 72), f"document number {i}")
-                doc.save(tmp_path / f"{i}.pdf")
-            paths.append(tmp_path / f"{i}.pdf")
+        paths = [make_pdf(tmp_path / f"{i}.pdf", *[f"document number {i}"] * 5) for i in range(24)]
         with ThreadPoolExecutor(8) as pool:
             texts = [d.text for d in pool.map(ingest_file, paths)]
-        assert all(t.count(f"document number {i}\n") == 5 for i, t in enumerate(texts))
+        assert all(t.splitlines() == [f"document number {i}"] * 5 for i, t in enumerate(texts))
 
 
 class TestSavedSettings:

@@ -42,7 +42,7 @@ This cannot understand the *meaning* of a document — two `.pdf` files could be
 SortSense is a lightweight background organizer with a live desktop dashboard. When a new document arrives in any watched folder:
 
 1. **Detect** — `watchdog` reports the new file; SortSense waits until the download has finished.
-2. **Extract** — `pypdf` or plain-text extraction pulls the document's content.
+2. **Extract** — PDF, Office, plain-text and scan readers pull the document's content.
 3. **Understand** — a deterministic, offline engine recognizes the document type, date, organization, subject and title. No AI model is needed.
 4. **Decide** — your saved rules come first, then a matching folder you already have (including one created a moment ago), then the default category.
 5. **Organise** — the file is moved without ever overwriting anything. Junk names are replaced; good names are kept.
@@ -343,12 +343,13 @@ The demo covers: launching the app, dropping a test PDF into the watched directo
 
 - **[`watchdog`](https://github.com/gorakhargosh/watchdog) (Apache 2.0):** Filesystem event monitoring — used to watch all detected download directories simultaneously without polling.
 - **[`pypdf`](https://github.com/py-pdf/pypdf) (BSD):** PDF text extraction — used in the ingestion layer.
-- **[PyMuPDF](https://github.com/pymupdf/PyMuPDF) (AGPL-3.0 or commercial):** PDF text extraction and text recognition.
+- **[`pypdfium2`](https://github.com/pypdfium2-team/pypdfium2) (BSD-3-Clause / Apache 2.0):** PDF text extraction, using Google's PDFium.
+- **[`tesserocr`](https://github.com/sirfz/tesserocr) (MIT), with [Tesseract](https://github.com/tesseract-ocr/tesseract) (Apache 2.0):** Text recognition for scans and photos.
 - **[Tesseract `tessdata_fast`](https://github.com/tesseract-ocr/tessdata_fast) (Apache 2.0):** English text recognition data, in `assets/tessdata`.
 - **[`customtkinter`](https://github.com/TomSchimansky/CustomTkinter) (MIT):** Modern Tkinter widgets — used to build the desktop dashboard.
 - **[`pydantic`](https://github.com/pydantic/pydantic) (MIT):** Data validation — used for all structured data models across the pipeline.
 - **[`ollama-python`](https://github.com/ollama/ollama-python) (MIT):** Optional Python client for the local Ollama daemon (`requirements-ai.txt`).
-- **[`pytest`](https://github.com/pytest-dev/pytest) (MIT):** Test framework — 437 automated tests covering pipeline, intent rules, path safety, offline fallback, and rollback.
+- **[`pytest`](https://github.com/pytest-dev/pytest) (MIT):** Test framework — 438 automated tests covering pipeline, intent rules, path safety, offline fallback, and rollback.
 
 ## Setup and Usage
 
@@ -448,7 +449,7 @@ python -m app.main --serve            # the same, plus the REST API on http://12
 
 ### Running the Test Suite
 
-The SortSense automated test suite contains **437 unit, integration, and security tests**. They run offline and need neither Ollama nor its Python package. The GUI tests need `tkinter` and, on Linux, a display (`xvfb-run pytest`).
+The SortSense automated test suite contains **438 unit, integration, and security tests**. They run offline and need neither Ollama nor its Python package. The GUI tests need `tkinter` and, on Linux, a display (`xvfb-run pytest`).
 
 ```bash
 # Run the entire test suite

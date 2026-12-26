@@ -7,18 +7,18 @@ No Ollama required.
 
 from __future__ import annotations
 
-import io
 import shutil
+import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
 from app.analysis_models import DocumentAnalysis
 from app.api import app, _ALLOWED_EXTENSIONS, _MAX_UPLOAD_BYTES
 from app.validation import ValidationResult
+from tests.pdf_factory import make_pdf
 
 # ---------------------------------------------------------------------------
 # Test client fixture
@@ -71,15 +71,10 @@ def _md_upload(content: str = "# Notes\n\nSome notes.", filename: str = "notes.m
 
 
 def _pdf_upload(filename: str = "report.pdf") -> tuple:
-    """Generate a minimal real PDF in memory."""
-    buf = io.BytesIO()
-    doc = pymupdf.open()
-    page = doc.new_page()
-    page.insert_text((72, 72), _SOURCE_TEXT)
-    doc.save(buf)
-    doc.close()
-    buf.seek(0)
-    return ("file", (filename, buf.read(), "application/pdf"))
+    """Generate a minimal real PDF."""
+    with tempfile.TemporaryDirectory() as folder:
+        content = make_pdf(Path(folder) / "a.pdf", _SOURCE_TEXT).read_bytes()
+    return ("file", (filename, content, "application/pdf"))
 
 
 # ---------------------------------------------------------------------------

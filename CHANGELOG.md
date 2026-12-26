@@ -16,6 +16,7 @@
 - Recognized files are filed automatically. Turn this off in Settings to approve every file yourself.
 - Rules that match on facts are followed without asking. Conflicting rules go to review.
 - Only one copy of SortSense can run at a time.
+- PDF reading now uses pypdfium2 and tesserocr in place of PyMuPDF, whose AGPL licence did not fit an MIT project.
 
 ### Fixed
 - Saving Settings with several watched folders produced an invalid path.

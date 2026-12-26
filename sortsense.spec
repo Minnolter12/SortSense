@@ -19,8 +19,9 @@ ctk_datas = collect_data_files('customtkinter')
 extra_datas = [
     ('assets', 'assets'),
     ('LICENSE', '.'),
+    ('THIRD_PARTY_NOTICES.md', '.'),
     ('README.md', '.'),
-] + ctk_datas
+] + ctk_datas + collect_data_files('pypdfium2_raw') + collect_data_files('pypdfium2')
 
 # Hidden imports to ensure dynamic modules are discovered
 hidden_imports = (
@@ -29,8 +30,8 @@ hidden_imports = (
     + collect_submodules('app.intent')
     + [
         'pypdf',
-        'pymupdf',
-        'fitz',
+        'pypdfium2',
+        'tesserocr',
         'PIL',
         'pydantic',
         'pydantic_core',
