@@ -83,7 +83,7 @@ For each test machine, verify:
 - [ ] Leave a file in the Review Queue, restart → it is still there
 - [ ] Uninstall → `~\.sortsense\` survives → Reinstall → rules/history intact
 - [ ] (If AI is turned on and the model is pulled) Dashboard shows "Gemma AI Active"
-- [ ] (Default, AI off) Dashboard shows "Deterministic Mode"
+- [ ] (Default, AI off) Dashboard shows Offline engine: Ready
 
 ---
 

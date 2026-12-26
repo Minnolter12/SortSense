@@ -13,12 +13,17 @@
 - Diagnostic log in `~/.sortsense/sortsense.log`.
 
 ### Changed
+- New look for the whole app, light by default, with a matching dark mode.
+- History shows local time and groups moves by day.
 - Recognized files are filed automatically. Turn this off in Settings to approve every file yourself.
 - Rules that match on facts are followed without asking. Conflicting rules go to review.
 - Only one copy of SortSense can run at a time.
 - PDF reading now uses pypdfium2 and tesserocr in place of PyMuPDF, whose AGPL licence did not fit an MIT project.
 
 ### Fixed
+- Light mode now applies to the whole window.
+- The Review Queue says why a file could not be approved instead of doing nothing.
+- Long paths in Preview Plan are no longer cut off.
 - Saving Settings with several watched folders produced an invalid path.
 - PDFs processed at the same time could crash the PDF library.
 - A file that could not be moved, for example because it was open, disappeared from view. It now stays in the Review Queue.
