@@ -31,24 +31,47 @@ from app.intent import (
 ctk.set_appearance_mode("Dark")
 ctk.set_default_color_theme("blue")
 
-# Design Palette - Obsidian & Emerald theme matching reference UI
-COLOR_BG = "#0c0e12"
-COLOR_SIDEBAR_BG = "#0f1319"
-COLOR_SIDEBAR_BORDER = "#1a212d"
-COLOR_CARD_BG = "#131821"
-COLOR_CARD_BORDER = "#1e2634"
-COLOR_CARD_HOVER = "#18202c"
-COLOR_ACCENT = "#10b981"
-COLOR_ACCENT_HOVER = "#059669"
-COLOR_ACCENT_LIGHT = "#34d399"
-COLOR_ACCENT_MUTED_BG = "#112a24"
-COLOR_ACCENT_BORDER = "#174338"
-COLOR_TEXT_PRIMARY = "#f8fafc"
-COLOR_TEXT_SECONDARY = "#94a3b8"
-COLOR_TEXT_MUTED = "#64748b"
-COLOR_INPUT_BG = "#0a0e14"
-COLOR_BUTTON_SECONDARY = "#1a222f"
-COLOR_BUTTON_SECONDARY_HOVER = "#243042"
+# Design palette: Obsidian & Emerald. Every colour is a (light, dark) pair, so widgets
+# follow the appearance mode by themselves. Do not use single hex values for widgets.
+COLOR_BG = ("#f1f5f9", "#0c0e12")
+COLOR_SIDEBAR_BG = ("#ffffff", "#0f1319")
+COLOR_SIDEBAR_BORDER = ("#e2e8f0", "#1a212d")
+COLOR_CARD_BG = ("#ffffff", "#131821")
+COLOR_CARD_BORDER = ("#dbe2ea", "#1e2634")
+COLOR_CARD_HOVER = ("#e8eef4", "#18202c")
+COLOR_ACCENT = ("#047857", "#10b981")
+COLOR_ACCENT_HOVER = ("#065f46", "#059669")
+COLOR_ACCENT_LIGHT = ("#047857", "#34d399")
+COLOR_ACCENT_MUTED_BG = ("#d1fae5", "#112a24")
+COLOR_ACCENT_BORDER = ("#a7f3d0", "#174338")
+COLOR_TEXT_PRIMARY = ("#0f172a", "#f8fafc")
+COLOR_TEXT_SECONDARY = ("#475569", "#94a3b8")
+COLOR_TEXT_MUTED = ("#64748b", "#64748b")
+COLOR_TEXT_ON_ACCENT = ("#ffffff", "#ffffff")
+COLOR_INPUT_BG = ("#f8fafc", "#0a0e14")
+COLOR_BUTTON_SECONDARY = ("#e2e8f0", "#1a222f")
+COLOR_BUTTON_SECONDARY_HOVER = ("#cbd5e1", "#243042")
+COLOR_BUTTON_BORDER = ("#cbd5e1", "#263345")
+COLOR_LOG_TEXT = ("#334155", "#cbd5e1")
+COLOR_WARNING = ("#b45309", "#fbbf24")
+COLOR_WARNING_BG = ("#fef3c7", "#2b1e10")
+COLOR_WARNING_BORDER = ("#fcd34d", "#78350f")
+COLOR_DANGER = ("#b91c1c", "#f87171")
+COLOR_DANGER_BG = ("#fee2e2", "#331414")
+COLOR_DANGER_HOVER = ("#fecaca", "#4d1a1a")
+COLOR_INFO = ("#0369a1", "#38bdf8")
+COLOR_MOVE = ("#0369a1", "#0284c7")
+COLOR_MOVE_HOVER = ("#075985", "#0369a1")
+
+# Longest text line, in pixels, that fits a card at the minimum window size
+_WRAP = 580
+
+_ENGINE_NAMES = {"deterministic": "offline engine", "gemma": "local AI"}
+
+
+def _engine_name(source: str) -> str:
+    """Plain words for the engine names used internally and in the history file."""
+    return _ENGINE_NAMES.get(source, source.replace("_", " "))
 
 
 class SortSenseApp(ctk.CTk):
@@ -70,7 +93,7 @@ class SortSenseApp(ctk.CTk):
         # ---------------------------------------------------------------
         self._processed_count = 0
         self._pending_count = 0
-        self._activity_lines: list[str] = []   # newest-first
+        self._activity: list[tuple] = []  # newest first: (time, label, colour, title, detail)
         self._review_items: list[tuple] = []  # (filename, reason, src_path, suggested_dir, suggested_name)
 
         # ---------------------------------------------------------------
@@ -108,6 +131,7 @@ class SortSenseApp(ctk.CTk):
         self.sidebar_frame.grid(row=0, column=0, sticky="nsew")
         self.sidebar_frame.grid_propagate(False)
         self.sidebar_frame.grid_rowconfigure(2, weight=1)
+        self.sidebar_frame.grid_columnconfigure(0, weight=1)
 
         # Brand Header
         brand_frame = ctk.CTkFrame(self.sidebar_frame, fg_color="transparent")
@@ -192,9 +216,9 @@ class SortSenseApp(ctk.CTk):
             width=26,
             height=22,
             corner_radius=11,
-            fg_color="#2b1e10",
+            fg_color=COLOR_WARNING_BG,
             border_width=1,
-            border_color="#78350f",
+            border_color=COLOR_WARNING_BORDER,
         )
         self.review_badge.pack(side="right", padx=(4, 6))
         self.review_badge.pack_propagate(False)
@@ -202,7 +226,7 @@ class SortSenseApp(ctk.CTk):
             self.review_badge,
             textvariable=self._pending_var,
             font=ctk.CTkFont(size=11, weight="bold"),
-            text_color="#fbbf24",
+            text_color=COLOR_WARNING,
         )
         self.review_badge_label.place(relx=0.5, rely=0.5, anchor="center")
 
@@ -399,7 +423,7 @@ class SortSenseApp(ctk.CTk):
             status_color = COLOR_ACCENT_LIGHT
         else:
             status_text = "⚡ Ready to use. Nothing else to install."
-            status_color = "#38bdf8"
+            status_color = COLOR_INFO
 
         ctk.CTkLabel(
             status_box,
@@ -494,7 +518,7 @@ class SortSenseApp(ctk.CTk):
 
         subtitle = ctk.CTkLabel(
             header_frame,
-            text="Local file intelligence & autonomous sorting overview",
+            text="What SortSense has done with your files",
             font=ctk.CTkFont(family="Segoe UI", size=12),
             text_color=COLOR_TEXT_SECONDARY,
             anchor="w",
@@ -518,7 +542,7 @@ class SortSenseApp(ctk.CTk):
 
         ctk.CTkLabel(
             model_card,
-            text="MODEL STATUS",
+            text="ENGINE",
             font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             text_color=COLOR_TEXT_MUTED,
         ).pack(anchor="w", padx=16, pady=(14, 6))
@@ -526,9 +550,9 @@ class SortSenseApp(ctk.CTk):
         status_pill = ctk.CTkFrame(
             model_card,
             corner_radius=8,
-            fg_color="#0a0e14",
+            fg_color=COLOR_INPUT_BG,
             border_width=1,
-            border_color="#18202d",
+            border_color=COLOR_CARD_BORDER,
         )
         status_pill.pack(fill="x", padx=16, pady=4, ipady=4)
 
@@ -573,7 +597,7 @@ class SortSenseApp(ctk.CTk):
 
         ctk.CTkLabel(
             processed_card,
-            text="Automated & organized",
+            text="Moved since SortSense opened",
             font=ctk.CTkFont(family="Segoe UI", size=11),
             text_color=COLOR_TEXT_MUTED,
         ).pack(anchor="w", padx=16, pady=(4, 14))
@@ -599,12 +623,12 @@ class SortSenseApp(ctk.CTk):
             review_card,
             textvariable=self._pending_var,
             font=ctk.CTkFont(family="Segoe UI", size=32, weight="bold"),
-            text_color="#fbbf24",
+            text_color=COLOR_WARNING,
         ).pack(anchor="w", padx=16, pady=0)
 
         ctk.CTkLabel(
             review_card,
-            text="Requires manual check",
+            text="Waiting for your decision",
             font=ctk.CTkFont(family="Segoe UI", size=11),
             text_color=COLOR_TEXT_MUTED,
         ).pack(anchor="w", padx=16, pady=(4, 14))
@@ -621,32 +645,16 @@ class SortSenseApp(ctk.CTk):
             anchor="w",
         ).pack(side="left")
 
-        activity_card = ctk.CTkFrame(
+        self._activity_scroll = ctk.CTkScrollableFrame(
             frame,
             corner_radius=14,
             fg_color=COLOR_CARD_BG,
             border_width=1,
             border_color=COLOR_CARD_BORDER,
         )
-        activity_card.grid(row=3, column=0, padx=28, pady=(0, 20), sticky="nsew")
-        activity_card.grid_rowconfigure(0, weight=1)
-        activity_card.grid_columnconfigure(0, weight=1)
-
-        self._dashboard_activity_box = ctk.CTkTextbox(
-            activity_card,
-            corner_radius=10,
-            fg_color="#0a0e14",
-            border_width=1,
-            border_color="#18202d",
-            text_color="#cbd5e1",
-            font=ctk.CTkFont(family="Consolas", size=13),
-        )
-        self._dashboard_activity_box.grid(row=0, column=0, padx=14, pady=14, sticky="nsew")
-        self._dashboard_activity_box.insert(
-            "0.0",
-            "(No files processed yet — drop a file into the watched directory)\n",
-        )
-        self._dashboard_activity_box.configure(state="disabled")
+        self._activity_scroll.grid(row=3, column=0, padx=28, pady=(0, 20), sticky="nsew")
+        self._activity_scroll.grid_columnconfigure(0, weight=1)
+        self._refresh_dashboard_activity()
 
         return frame
 
@@ -660,7 +668,7 @@ class SortSenseApp(ctk.CTk):
 
         title = ctk.CTkLabel(
             header_frame,
-            text="Activity Log / Watched Files",
+            text="Activity Log",
             font=ctk.CTkFont(family="Segoe UI", size=24, weight="bold"),
             text_color=COLOR_TEXT_PRIMARY,
             anchor="w",
@@ -669,7 +677,7 @@ class SortSenseApp(ctk.CTk):
 
         subtitle = ctk.CTkLabel(
             header_frame,
-            text="Live monitoring event stream and routing activity",
+            text="Everything SortSense notices and does, as it happens",
             font=ctk.CTkFont(family="Segoe UI", size=12),
             text_color=COLOR_TEXT_SECONDARY,
             anchor="w",
@@ -692,7 +700,7 @@ class SortSenseApp(ctk.CTk):
 
         ctk.CTkLabel(
             log_card_header,
-            text="● Live Watcher Output",
+            text="● Live",
             font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             text_color=COLOR_ACCENT_LIGHT,
         ).pack(side="left")
@@ -700,10 +708,10 @@ class SortSenseApp(ctk.CTk):
         self.activity_textbox = ctk.CTkTextbox(
             log_card,
             corner_radius=10,
-            fg_color="#0a0e14",
+            fg_color=COLOR_INPUT_BG,
             border_width=1,
-            border_color="#18202d",
-            text_color="#cbd5e1",
+            border_color=COLOR_CARD_BORDER,
+            text_color=COLOR_LOG_TEXT,
             font=ctk.CTkFont(family="Consolas", size=12),
         )
         self.activity_textbox.grid(row=1, column=0, padx=14, pady=(6, 14), sticky="nsew")
@@ -732,7 +740,7 @@ class SortSenseApp(ctk.CTk):
 
         desc = ctk.CTkLabel(
             header_frame,
-            text="SortSense suggests a name and folder for each file. Edit anything, then approve. Nothing moves until you click Execute Approved.",
+            text="New files SortSense was unsure about. Check the name and folder, approve, then click Move Approved Files.",
             font=ctk.CTkFont(family="Segoe UI", size=12),
             text_color=COLOR_TEXT_SECONDARY,
             anchor="w",
@@ -743,10 +751,15 @@ class SortSenseApp(ctk.CTk):
         bar.grid(row=1, column=0, padx=28, pady=(0, 4), sticky="ew")
         ctk.CTkButton(bar, text="Approve all ready", width=140, height=32, corner_radius=8,
                       fg_color=COLOR_BUTTON_SECONDARY, hover_color=COLOR_BUTTON_SECONDARY_HOVER,
+                      text_color=COLOR_TEXT_PRIMARY,
                       command=self._approve_all_proposals).pack(side="left", padx=(0, 8))
-        ctk.CTkButton(bar, text="Execute Approved", width=150, height=32, corner_radius=8,
+        ctk.CTkButton(bar, text="Move Approved Files", width=160, height=32, corner_radius=8,
                       fg_color=COLOR_ACCENT, hover_color=COLOR_ACCENT_HOVER,
+                      text_color=COLOR_TEXT_ON_ACCENT,
                       command=self._execute_approved_proposals).pack(side="left")
+        self._review_status = ctk.CTkLabel(bar, text="", anchor="w", justify="left", wraplength=320,
+                                           font=ctk.CTkFont(family="Segoe UI", size=12))
+        self._review_status.pack(side="left", padx=14)
 
         self._review_scroll = ctk.CTkScrollableFrame(
             frame,
@@ -756,7 +769,7 @@ class SortSenseApp(ctk.CTk):
             border_color=COLOR_CARD_BORDER,
         )
         self._review_scroll.grid(row=2, column=0, padx=28, pady=(10, 20), sticky="nsew")
-        self._review_scroll.grid_columnconfigure(1, weight=1)
+        self._review_scroll.grid_columnconfigure(0, weight=1)
 
         self._review_empty_label = ctk.CTkLabel(
             self._review_scroll,
@@ -841,7 +854,7 @@ class SortSenseApp(ctk.CTk):
             hover_color=COLOR_BUTTON_SECONDARY_HOVER,
             text_color=COLOR_TEXT_PRIMARY,
             border_width=1,
-            border_color="#263345",
+            border_color=COLOR_BUTTON_BORDER,
             font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             command=self.browse_watch_directory,
         ).grid(row=0, column=1)
@@ -877,7 +890,7 @@ class SortSenseApp(ctk.CTk):
             hover_color=COLOR_BUTTON_SECONDARY_HOVER,
             text_color=COLOR_TEXT_PRIMARY,
             border_width=1,
-            border_color="#263345",
+            border_color=COLOR_BUTTON_BORDER,
             font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             command=self.browse_sorted_directory,
         ).grid(row=1, column=1)
@@ -957,7 +970,7 @@ class SortSenseApp(ctk.CTk):
             corner_radius=8,
             fg_color=COLOR_ACCENT,
             hover_color=COLOR_ACCENT_HOVER,
-            text_color="#ffffff",
+            text_color=COLOR_TEXT_ON_ACCENT,
             font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
             command=self.save_settings,
         )
@@ -980,11 +993,11 @@ class SortSenseApp(ctk.CTk):
     def _on_mode_changed(self, value: str):
         val = value.lower()
         if "manual" in val:
-            msg = "Manual Mode: 100% independent of AI. Files are routed directly to your chosen folder."
+            msg = "Everything goes straight into the destination folder you choose."
         elif "ai" in val:
-            msg = "AI-Directed Mode: Automatically detects types, subjects, and dates to build folder hierarchy."
+            msg = "Folders are chosen from each document's type, subject and date."
         else:
-            msg = "Hybrid Mode (Default): Manually chosen root takes precedence. Subfolders organized via rules/AI."
+            msg = "Your destination folder comes first; rules and document type decide the subfolders."
         if hasattr(self, "_mode_guidance_label"):
             self._mode_guidance_label.configure(text=msg)
 
@@ -1007,7 +1020,7 @@ class SortSenseApp(ctk.CTk):
 
         ctk.CTkLabel(
             header_frame,
-            text="Intent & Rules Engine",
+            text="Intent & Rules",
             font=ctk.CTkFont(family="Segoe UI", size=24, weight="bold"),
             text_color=COLOR_TEXT_PRIMARY,
             anchor="w",
@@ -1015,7 +1028,7 @@ class SortSenseApp(ctk.CTk):
 
         ctk.CTkLabel(
             header_frame,
-            text="Describe organization goals in natural language or configure reusable rules",
+            text="Say in your own words where files should go, and save it as a rule",
             font=ctk.CTkFont(family="Segoe UI", size=12),
             text_color=COLOR_TEXT_SECONDARY,
             anchor="w",
@@ -1048,10 +1061,12 @@ class SortSenseApp(ctk.CTk):
             values=["Hybrid", "AI-Directed", "Manual Destination"],
             variable=self._intent_mode_var,
             command=self._on_mode_changed,
-            selected_color=COLOR_ACCENT,
-            selected_hover_color=COLOR_ACCENT_HOVER,
+            text_color=COLOR_TEXT_PRIMARY,  # shared by all segments, so the selected one is pale in light mode
+            selected_color=("#6ee7b7", COLOR_ACCENT[1]),
+            selected_hover_color=("#34d399", COLOR_ACCENT_HOVER[1]),
             unselected_color=COLOR_BUTTON_SECONDARY,
             unselected_hover_color=COLOR_BUTTON_SECONDARY_HOVER,
+            fg_color=COLOR_BUTTON_SECONDARY,
             font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
         )
         mode_selector.pack(side="left")
@@ -1059,7 +1074,7 @@ class SortSenseApp(ctk.CTk):
         # Mode Guidance Label
         self._mode_guidance_label = ctk.CTkLabel(
             input_card,
-            text="Hybrid Mode (Default): Manually chosen root takes precedence. Subfolders organized via rules/AI.",
+            text="Your destination folder comes first; rules and document type decide the subfolders.",
             font=ctk.CTkFont(family="Segoe UI", size=11),
             text_color=COLOR_TEXT_MUTED,
             anchor="w",
@@ -1071,7 +1086,7 @@ class SortSenseApp(ctk.CTk):
             input_card,
             text="⚡ Offline engine active",
             font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
-            text_color="#f59e0b",
+            text_color=COLOR_WARNING,
             anchor="w",
         )
         self._engine_status_label.pack(fill="x", padx=18, pady=(0, 6))
@@ -1083,7 +1098,7 @@ class SortSenseApp(ctk.CTk):
 
         ctk.CTkLabel(
             instr_row,
-            text="NATURAL-LANGUAGE INSTRUCTION:",
+            text="YOUR INSTRUCTION:",
             font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             text_color=COLOR_TEXT_MUTED,
         ).grid(row=0, column=0, sticky="w", pady=(0, 4))
@@ -1107,7 +1122,7 @@ class SortSenseApp(ctk.CTk):
 
         ctk.CTkLabel(
             dest_row,
-            text="DESTINATION FOLDER (Manual / Hybrid Root):",
+            text="DESTINATION FOLDER:",
             font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             text_color=COLOR_TEXT_MUTED,
         ).grid(row=0, column=0, sticky="w", pady=(0, 4))
@@ -1150,7 +1165,7 @@ class SortSenseApp(ctk.CTk):
             corner_radius=8,
             fg_color=COLOR_ACCENT,
             hover_color=COLOR_ACCENT_HOVER,
-            text_color="#ffffff",
+            text_color=COLOR_TEXT_ON_ACCENT,
             font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             command=self._save_rule_from_ui,
         ).pack(side="left", padx=(0, 10))
@@ -1220,7 +1235,7 @@ class SortSenseApp(ctk.CTk):
 
         ctk.CTkLabel(
             header_frame,
-            text="Review and approve proposed file movements before execution. No files are moved without approval.",
+            text="A plan for files already in your watched folders. Nothing listed here moves until you approve it.",
             font=ctk.CTkFont(family="Segoe UI", size=12),
             text_color=COLOR_TEXT_SECONDARY,
             anchor="w",
@@ -1246,19 +1261,19 @@ class SortSenseApp(ctk.CTk):
             corner_radius=8,
             fg_color=COLOR_ACCENT,
             hover_color=COLOR_ACCENT_HOVER,
-            text_color="#ffffff",
+            text_color=COLOR_TEXT_ON_ACCENT,
             font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             command=self._approve_all_plan_items,
         ).pack(side="left", padx=(0, 10))
 
         ctk.CTkButton(
             action_card_inner,
-            text="▶ Execute Approved Batch",
+            text="▶ Move Approved Files",
             height=34,
             corner_radius=8,
-            fg_color="#0284c7",
-            hover_color="#0369a1",
-            text_color="#ffffff",
+            fg_color=COLOR_MOVE,
+            hover_color=COLOR_MOVE_HOVER,
+            text_color=COLOR_TEXT_ON_ACCENT,
             font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             command=self._execute_plan_batch,
         ).pack(side="left", padx=(0, 10))
@@ -1309,7 +1324,7 @@ class SortSenseApp(ctk.CTk):
 
         ctk.CTkLabel(
             header_frame,
-            text="Operation History & Undo",
+            text="History & Undo",
             font=ctk.CTkFont(family="Segoe UI", size=24, weight="bold"),
             text_color=COLOR_TEXT_PRIMARY,
             anchor="w",
@@ -1317,7 +1332,7 @@ class SortSenseApp(ctk.CTk):
 
         ctk.CTkLabel(
             header_frame,
-            text="Audit trail of executed file movements. Revert moves safely with one click.",
+            text="Every file SortSense has moved. Undo any move with one click.",
             font=ctk.CTkFont(family="Segoe UI", size=12),
             text_color=COLOR_TEXT_SECONDARY,
             anchor="w",
@@ -1455,6 +1470,7 @@ class SortSenseApp(ctk.CTk):
                 text="",
                 variable=switch_var,
                 width=42,
+                progress_color=COLOR_ACCENT,
                 command=lambda rule_id=r.id, var=switch_var: self.rule_manager.set_rule_enabled(rule_id, var.get()),
             )
             switch.grid(row=0, column=0, padx=(12, 8), pady=10)
@@ -1496,9 +1512,9 @@ class SortSenseApp(ctk.CTk):
                 width=76,
                 height=30,
                 corner_radius=8,
-                fg_color="#331414",
-                hover_color="#4d1a1a",
-                text_color="#f87171",
+                fg_color=COLOR_DANGER_BG,
+                hover_color=COLOR_DANGER_HOVER,
+                text_color=COLOR_DANGER,
                 command=lambda rule_id=r.id: (self.rule_manager.delete_rule(rule_id), self._refresh_rules_list()),
             ).grid(row=0, column=2, padx=(8, 14), pady=10)
 
@@ -1541,10 +1557,10 @@ class SortSenseApp(ctk.CTk):
                 text_color=COLOR_TEXT_PRIMARY,
             ).pack(side="left")
 
-            status_color = "#34d399" if item.status == PlanItemStatus.APPROVED else ("#f87171" if item.status == PlanItemStatus.REJECTED else "#fbbf24")
+            status_color = COLOR_ACCENT_LIGHT if item.status == PlanItemStatus.APPROVED else (COLOR_DANGER if item.status == PlanItemStatus.REJECTED else COLOR_WARNING)
             ctk.CTkLabel(
                 top_row,
-                text=f"[{item.status.value.upper()}]",
+                text=item.status.value.upper(),
                 font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
                 text_color=status_color,
             ).pack(side="right")
@@ -1553,33 +1569,42 @@ class SortSenseApp(ctk.CTk):
             mid_row = ctk.CTkFrame(card, fg_color="transparent")
             mid_row.pack(fill="x", padx=14, pady=2)
 
-            details_text = f"Type: {item.detected_document_type}"
+            details_text = f"Type: {item.detected_document_type.replace('_', ' ').capitalize()}"
             if item.detected_subject:
                 details_text += f" | Subject: {item.detected_subject}"
             if item.detected_academic_year:
                 details_text += f" | Year: {item.detected_academic_year}"
-            details_text += f" | Conf: {item.confidence:.0%}"
+            details_text += f" | Confidence: {item.confidence:.0%}"
 
             ctk.CTkLabel(
                 mid_row,
                 text=details_text,
+                justify="left",
+                wraplength=_WRAP,
                 font=ctk.CTkFont(family="Segoe UI", size=11),
                 text_color=COLOR_TEXT_SECONDARY,
             ).pack(anchor="w")
 
             ctk.CTkLabel(
                 mid_row,
-                text=f"Target: {item.proposed_destination} / {item.proposed_filename}",
+                text=f"Moves to: {item.proposed_destination / item.proposed_filename}",
+                justify="left",
+                wraplength=_WRAP,
                 font=ctk.CTkFont(family="Consolas", size=11),
                 text_color=COLOR_ACCENT_LIGHT,
             ).pack(anchor="w", pady=(2, 0))
 
-            if item.warnings:
+            warnings = list(item.warnings)
+            if item.confidence < settings.confidence_threshold:
+                warnings.append("SortSense is not sure about this file. Check the name and folder before approving.")
+            if warnings:
                 ctk.CTkLabel(
                     mid_row,
-                    text=f"⚠️ {'; '.join(item.warnings)}",
+                    text=f"⚠️ {'; '.join(warnings)}",
+                    justify="left",
+                    wraplength=_WRAP,
                     font=ctk.CTkFont(family="Segoe UI", size=10),
-                    text_color="#fbbf24",
+                    text_color=COLOR_WARNING,
                 ).pack(anchor="w", pady=(2, 0))
 
             # Buttons
@@ -1594,7 +1619,7 @@ class SortSenseApp(ctk.CTk):
                 corner_radius=6,
                 fg_color=COLOR_ACCENT,
                 hover_color=COLOR_ACCENT_HOVER,
-                text_color="#ffffff",
+                text_color=COLOR_TEXT_ON_ACCENT,
                 command=lambda it=item: self._approve_plan_item(it),
             ).pack(side="left", padx=(0, 8))
 
@@ -1604,9 +1629,9 @@ class SortSenseApp(ctk.CTk):
                 width=76,
                 height=28,
                 corner_radius=6,
-                fg_color="#331414",
-                hover_color="#4d1a1a",
-                text_color="#f87171",
+                fg_color=COLOR_DANGER_BG,
+                hover_color=COLOR_DANGER_HOVER,
+                text_color=COLOR_DANGER,
                 command=lambda it=item: self._reject_plan_item(it),
             ).pack(side="left", padx=(0, 8))
 
@@ -1674,7 +1699,7 @@ class SortSenseApp(ctk.CTk):
         if not records:
             ctk.CTkLabel(
                 self._history_scroll,
-                text="(No executed operations in history.)",
+                text="(No files have been moved yet.)",
                 font=ctk.CTkFont(family="Segoe UI", size=13),
                 text_color=COLOR_TEXT_MUTED,
             ).pack(padx=16, pady=24)
@@ -1698,11 +1723,13 @@ class SortSenseApp(ctk.CTk):
             ctk.CTkLabel(
                 info_col,
                 text=f"[{time_str}] {Path(r.original_path).name} → {Path(r.destination_path).parent.name}",
+                justify="left",
+                wraplength=500,
                 font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
                 text_color=COLOR_TEXT_PRIMARY,
             ).pack(anchor="w")
 
-            status_txt = f"Status: {r.status.upper()} | Mode: {r.mode}"
+            status_txt = f"{r.status.replace('_', ' ').capitalize()} | Decided by: {_engine_name(r.mode)}"
             if r.rule_name:
                 status_txt += f" | Rule: {r.rule_name}"
             ctk.CTkLabel(
@@ -1782,7 +1809,7 @@ class SortSenseApp(ctk.CTk):
         except (ValueError, OSError) as exc:
             errors = getattr(exc, "errors", None)
             reason = "; ".join(e["msg"] for e in errors()) if callable(errors) else str(exc)
-            self._settings_status.configure(text=f"Not saved: {reason}", text_color="#f87171")
+            self._settings_status.configure(text=f"Not saved: {reason}", text_color=COLOR_DANGER)
             return
         if self._manual_dest_var.get() == old_sorted:
             self._manual_dest_var.set(str(settings.sorted_base_dir))
@@ -1879,19 +1906,19 @@ class SortSenseApp(ctk.CTk):
         def check_status():
             if getattr(self, "_is_shutting_down", False):
                 return
-            colors = {"gemma_active": COLOR_ACCENT_LIGHT, "model_missing": "#f59e0b", "ollama_unavailable": "#f59e0b",
-                      "deterministic": "#38bdf8", "request_failed": "#f87171"}
+            colors = {"gemma_active": COLOR_ACCENT_LIGHT, "model_missing": COLOR_WARNING, "ollama_unavailable": COLOR_WARNING,
+                      "deterministic": COLOR_INFO, "request_failed": COLOR_DANGER}
             try:
                 from app.analyzer import OllamaServiceManager
                 key, label = OllamaServiceManager.engine_state()
             except Exception:
-                key, label = "deterministic", "Deterministic Mode"
-            label_color = colors.get(key, "#38bdf8")
+                key, label = "deterministic", "Offline Engine Ready"
+            label_color = colors.get(key, COLOR_INFO)
             status_text = label
             if key == "gemma_active":
                 engine_text = f"{label} - semantic classification and instruction parsing enabled."
             elif key == "model_missing":
-                engine_text = f"Ollama is running but '{settings.gemma_model}' is not pulled. Run: ollama pull {settings.gemma_model}. Deterministic mode is active meanwhile."
+                engine_text = f"Ollama is running but '{settings.gemma_model}' is not pulled. Run: ollama pull {settings.gemma_model}. The offline engine is used meanwhile."
             else:
                 engine_text = f"{label}. Renaming, rules and folder matching work fully offline."
 
@@ -1942,33 +1969,55 @@ class SortSenseApp(ctk.CTk):
         """Tk thread: show what the engine did with a file."""
         timestamp = f"{datetime.now():%H:%M:%S}"
         dest = proposal.destination_dir if proposal.destination_dir else "(you choose)"
-        how = f"{proposal.confidence:.0%}, " + (f"rule '{proposal.rule.rule_name}'" if proposal.rule else proposal.engine)
+        how = f"{proposal.confidence:.0%}, " + (f"rule '{proposal.rule.rule_name}'" if proposal.rule else _engine_name(proposal.engine))
         if proposal.status == EXECUTED:
             self._processed_count += 1
-            line = (f"- {timestamp} - Auto-Organized: {proposal.original_name}\n"
-                    f"  -> {proposal.executed_path.parent.name}/{proposal.executed_path.name} | {proposal.category} ({how})\n")
-            log = f"AUTO-ORGANIZED: {proposal.original_name} -> {proposal.executed_path} ({how})"
+            self._add_activity("Filed", COLOR_ACCENT_LIGHT, proposal.original_name,
+                               f"→ {proposal.executed_path.parent.name} / {proposal.executed_path.name}")
+            log = f"FILED: {proposal.original_name} -> {proposal.executed_path} ({how})"
         elif proposal.status == FAILED:
-            line = f"- {timestamp} - Auto-Organize Failed: {proposal.original_name}\n  Error: {proposal.error}\n"
+            self._add_activity("Failed", COLOR_DANGER, proposal.original_name, str(proposal.error))
             log = f"ERROR moving {proposal.original_name}: {proposal.error}"
         else:
-            line = (f"- {timestamp} - Review Needed: {proposal.original_name}\n"
-                    f"  -> Suggested: {proposal.proposed_name} | {proposal.category} ({how})\n"
-                    f"  Awaiting your review in Review Queue\n")
+            self._add_activity("Needs review", COLOR_WARNING, proposal.original_name,
+                               f"Suggested name: {proposal.proposed_name}")
             log = f"REVIEW NEEDED: {proposal.original_name} -> {dest}/{proposal.proposed_name} ({how})"
-        self._activity_lines.insert(0, line)
         self._log_raw(f"[{timestamp}] {log}\n")
         self._update_counters()
         self._refresh_dashboard_activity()
         self._refresh_review_queue()
 
+    def _add_activity(self, label: str, color, title: str, detail: str):
+        self._activity.insert(0, (f"{datetime.now():%H:%M}", label, color, title, detail))
+        del self._activity[10:]
+
     def _refresh_dashboard_activity(self):
-        """Rewrite the Recent Activity textbox from self._activity_lines (newest first)."""
-        self._dashboard_activity_box.configure(state="normal")
-        self._dashboard_activity_box.delete("0.0", "end")
-        for line in self._activity_lines[:10]:
-            self._dashboard_activity_box.insert("end", line)
-        self._dashboard_activity_box.configure(state="disabled")
+        """Redraw Recent Activity from self._activity (newest first)."""
+        for widget in self._activity_scroll.winfo_children():
+            widget.destroy()
+        if not self._activity:
+            ctk.CTkLabel(
+                self._activity_scroll,
+                text="No files yet. Save or download a document into a watched folder to see it here.",
+                font=ctk.CTkFont(family="Segoe UI", size=13),
+                text_color=COLOR_TEXT_MUTED,
+            ).grid(row=0, column=0, padx=16, pady=24)
+            return
+        for i, (time, label, color, title, detail) in enumerate(self._activity):
+            row = ctk.CTkFrame(self._activity_scroll, corner_radius=10, fg_color=COLOR_INPUT_BG,
+                               border_width=1, border_color=COLOR_CARD_BORDER)
+            row.grid(row=i, column=0, padx=4, pady=3, sticky="ew")
+            row.grid_columnconfigure(0, weight=1)
+            ctk.CTkLabel(row, text=title, anchor="w", justify="left", wraplength=_WRAP - 140, height=20,
+                         font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+                         text_color=COLOR_TEXT_PRIMARY).grid(row=0, column=0, padx=12, pady=(8, 0), sticky="w")
+            ctk.CTkLabel(row, text=detail, anchor="w", justify="left", wraplength=_WRAP - 140, height=20,
+                         font=ctk.CTkFont(family="Segoe UI", size=12),
+                         text_color=COLOR_TEXT_SECONDARY).grid(row=1, column=0, padx=12, pady=(0, 8), sticky="w")
+            ctk.CTkLabel(row, text=label, height=20, font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+                         text_color=color).grid(row=0, column=1, padx=12, pady=(8, 0), sticky="e")
+            ctk.CTkLabel(row, text=time, height=20, font=ctk.CTkFont(family="Segoe UI", size=11),
+                         text_color=COLOR_TEXT_MUTED).grid(row=1, column=1, padx=12, pady=(0, 8), sticky="e")
 
     # -- Review Queue = approval screen ------------------------------------
 
@@ -1986,55 +2035,68 @@ class SortSenseApp(ctk.CTk):
                 font=ctk.CTkFont(family="Segoe UI", size=13), text_color=COLOR_TEXT_MUTED)
             self._review_empty_label.grid(row=0, column=0, padx=16, pady=24)
             return
-        status_color = {PENDING: "#fbbf24", APPROVED: COLOR_ACCENT_LIGHT, REJECTED: COLOR_TEXT_MUTED, FAILED: "#f87171"}
+        status_color = {PENDING: COLOR_WARNING, APPROVED: COLOR_ACCENT_LIGHT, REJECTED: COLOR_TEXT_MUTED, FAILED: COLOR_DANGER}
         for i, p in enumerate(items):
             card = ctk.CTkFrame(self._review_scroll, corner_radius=12, fg_color=COLOR_CARD_BG,
                                 border_width=1, border_color=COLOR_CARD_BORDER)
             card.grid(row=i, column=0, padx=4, pady=5, sticky="ew")
             card.grid_columnconfigure(1, weight=1)
-            ctk.CTkLabel(card, text=f"{p.original_name}", anchor="w",
+            ctk.CTkLabel(card, text=p.original_name, anchor="w", justify="left", wraplength=_WRAP - 80,
                          font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
                          text_color=COLOR_TEXT_PRIMARY).grid(row=0, column=0, columnspan=2, padx=12, pady=(10, 2), sticky="w")
             ctk.CTkLabel(card, text=p.status.upper(), text_color=status_color.get(p.status, COLOR_TEXT_MUTED),
                          font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold")).grid(row=0, column=2, padx=12, sticky="e")
 
-            entry = ctk.CTkEntry(card, height=30, fg_color=COLOR_INPUT_BG)
+            entry = ctk.CTkEntry(card, height=30, fg_color=COLOR_INPUT_BG, border_color=COLOR_CARD_BORDER,
+                                 text_color=COLOR_TEXT_PRIMARY)
             entry.insert(0, p.proposed_name)
-            entry.grid(row=1, column=0, columnspan=2, padx=12, pady=2, sticky="ew")
+            entry.grid(row=1, column=0, columnspan=3, padx=12, pady=2, sticky="ew")
             entry.bind("<FocusOut>", lambda _e, pid=p.id: self._commit_name(pid))
             entry.bind("<Return>", lambda _e, pid=p.id: self._commit_name(pid))
             self._name_entries[p.id] = entry
 
             dest = str(p.destination_dir) if p.destination_dir else "No destination yet - click Folder... to choose"
-            ctk.CTkLabel(card, text=f"Folder: {dest}", anchor="w", text_color=COLOR_TEXT_SECONDARY,
+            ctk.CTkLabel(card, text=f"Folder: {dest}", anchor="w", justify="left", wraplength=_WRAP, text_color=COLOR_TEXT_SECONDARY,
                          font=ctk.CTkFont(family="Segoe UI", size=11)).grid(row=2, column=0, columnspan=3, padx=12, sticky="w")
-            detail = f"{p.category} | confidence {p.confidence:.0%} | {p.engine}"
+            detail = f"{p.category} | confidence {p.confidence:.0%} | {_engine_name(p.engine)}"
             if p.evidence:
                 detail += " | " + p.evidence[0]
-            ctk.CTkLabel(card, text=detail, anchor="w", justify="left", wraplength=620, text_color=COLOR_TEXT_MUTED,
+            ctk.CTkLabel(card, text=detail, anchor="w", justify="left", wraplength=_WRAP, text_color=COLOR_TEXT_MUTED,
                          font=ctk.CTkFont(family="Segoe UI", size=11)).grid(row=3, column=0, columnspan=3, padx=12, sticky="w")
             warn = " | ".join(p.warnings + ([p.error] if p.error else []))
             if warn:
-                ctk.CTkLabel(card, text=warn, anchor="w", justify="left", wraplength=620, text_color="#fbbf24",
+                ctk.CTkLabel(card, text=warn, anchor="w", justify="left", wraplength=_WRAP, text_color=COLOR_WARNING,
                              font=ctk.CTkFont(family="Segoe UI", size=11)).grid(row=4, column=0, columnspan=3, padx=12, sticky="w")
 
             btns = ctk.CTkFrame(card, fg_color="transparent")
             btns.grid(row=5, column=0, columnspan=3, padx=10, pady=(6, 10), sticky="e")
-            for label, cmd, color in (
-                ("Folder...", lambda pid=p.id: self._choose_proposal_folder(pid), COLOR_BUTTON_SECONDARY),
-                ("Approve", lambda pid=p.id: self._approve_proposal(pid), COLOR_ACCENT),
-                ("Reject", lambda pid=p.id: self._reject_proposal(pid), COLOR_BUTTON_SECONDARY),
+            for label, cmd, color, hover, text in (
+                ("Folder...", lambda pid=p.id: self._choose_proposal_folder(pid),
+                 COLOR_BUTTON_SECONDARY, COLOR_BUTTON_SECONDARY_HOVER, COLOR_TEXT_PRIMARY),
+                ("Approve", lambda pid=p.id: self._approve_proposal(pid),
+                 COLOR_ACCENT, COLOR_ACCENT_HOVER, COLOR_TEXT_ON_ACCENT),
+                ("Reject", lambda pid=p.id: self._reject_proposal(pid),
+                 COLOR_DANGER_BG, COLOR_DANGER_HOVER, COLOR_DANGER),
             ):
                 ctk.CTkButton(btns, text=label, width=84, height=30, corner_radius=8, fg_color=color,
+                              hover_color=hover, text_color=text,
                               command=cmd).pack(side="left", padx=4)
 
-    def _commit_name(self, pid: int):
+    def _review_message(self, text: str, error: bool = False):
+        """Tell the user, on the Review Queue itself, what their last click did."""
+        self._review_status.configure(text=text, text_color=COLOR_DANGER if error else COLOR_ACCENT_LIGHT)
+        self._log_raw(f"[Review] {text}\n")
+
+    def _commit_name(self, pid: int) -> bool:
+        """Store the name typed on the card. False if it is not usable."""
         entry = getattr(self, "_name_entries", {}).get(pid)
         if entry is not None:
             try:
                 self.proposals.set_name(pid, entry.get())
             except (KeyError, ValueError) as exc:
-                self._log_raw(f"[Review] {exc}\n")
+                self._review_message(f"Name not accepted: {exc}", error=True)
+                return False
+        return True
 
     def _choose_proposal_folder(self, pid: int):
         p = self.proposals.get(pid)
@@ -2047,15 +2109,18 @@ class SortSenseApp(ctk.CTk):
         try:
             self.proposals.set_destination(pid, chosen)
         except (KeyError, ValueError) as exc:
-            self._log_raw(f"[Review] Invalid destination: {exc}\n")
+            self._review_message(f"Folder not accepted: {exc}", error=True)
         self._refresh_review_queue()
 
     def _approve_proposal(self, pid: int):
-        self._commit_name(pid)
+        if not self._commit_name(pid):
+            return  # keep the card as it is, so the name can be corrected
         try:
-            self.proposals.approve(pid)
+            p = self.proposals.approve(pid)
         except (KeyError, ValueError) as exc:
-            self._log_raw(f"[Review] Cannot approve: {exc}\n")
+            self._review_message(f"Not approved: {exc}", error=True)
+        else:
+            self._review_message(f"Approved {p.original_name}. Click Move Approved Files to move it.")
         self._update_counters()
         self._refresh_review_queue()
 
@@ -2069,17 +2134,28 @@ class SortSenseApp(ctk.CTk):
         self._refresh_review_queue()
 
     def _approve_all_proposals(self):
-        """Approve every pending suggestion that has a destination (the user still presses Execute)."""
-        for p in self.proposals.items(PENDING):
-            self._commit_name(p.id)
-        ready = [p.id for p in self.proposals.items(PENDING) if p.destination_dir is not None]
-        _done, errors = self.proposals.approve_many(ready)
-        for pid, err in errors.items():
+        """Approve every pending suggestion that has a destination (the user still moves them)."""
+        pending = self.proposals.items(PENDING)
+        named = [p for p in pending if self._commit_name(p.id)]
+        ready = [p.id for p in named if p.destination_dir is not None]
+        done, errors = self.proposals.approve_many(ready)
+        for err in errors.values():
             self._log_raw(f"[Review] {err}\n")
+        no_folder = sum(p.destination_dir is None for p in named)
+        problems = [f"{n} {what}" for n, what in (
+            (no_folder, "still need a folder"),
+            (len(pending) - len(named), "have a name that cannot be used"),
+            (len(errors), "could not be approved"),
+        ) if n]
+        self._review_message("; ".join([f"Approved {len(done)} file(s)", *problems]) + ".", error=bool(problems))
         self._update_counters()
         self._refresh_review_queue()
 
     def _execute_approved_proposals(self):
+        if not self.proposals.items(APPROVED):
+            self._review_message("Nothing is approved yet. Approve a file first.", error=True)
+            return
+
         def worker():
             ok, bad, errs = self.proposals.execute_approved()
             self.engine.save_queue()
@@ -2089,10 +2165,11 @@ class SortSenseApp(ctk.CTk):
     def _on_proposals_executed(self, ok: int, bad: int, errors: list[str]):
         self._processed_count += ok
         self._update_counters()
-        self._log_raw(f"[Execute] Moved: {ok}, Failed: {bad}\n")
+        self._review_message(f"Moved {ok} file(s)" + (f", {bad} failed." if bad else "."), error=bool(bad))
         for err in errors:
-            self._log_raw(f"[Execute] {err}\n")
-        self._activity_lines.insert(0, f"- Executed {ok} approved file(s); {bad} failed\n")
+            self._log_raw(f"[Review] {err}\n")
+        self._add_activity("Failed" if bad else "Moved", COLOR_DANGER if bad else COLOR_ACCENT_LIGHT,
+                           "Approved files", f"{ok} moved" + (f", {bad} failed" if bad else ""))
         self._refresh_dashboard_activity()
         self._refresh_review_queue()
         self._refresh_history_list()
